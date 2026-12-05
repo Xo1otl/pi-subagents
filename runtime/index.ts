@@ -3,7 +3,6 @@ import type {
 	AgentSession,
 	ExtensionError,
 	SessionEntry,
-	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { updateLiveTools } from "./live-tools.ts";
 import {
@@ -28,6 +27,7 @@ import { createIndexedTree, ROOT } from "./tree.ts";
 export type { SubagentToolExecution } from "./live-tools.ts";
 export type { Notice, SpawnContext, Subagent } from "./node.ts";
 export type { Leftover } from "./pending-work.ts";
+export { createUsageLedger, type UsageLedger } from "./summary.ts";
 export { ROOT } from "./tree.ts";
 
 export interface SessionOwner {
@@ -52,7 +52,7 @@ export interface SubagentsOptions {
 	remindSession: (session: AgentSession) => Promise<void>;
 	disposeSession: (session: AgentSession) => Promise<void>;
 	reportOf: (entry: SessionEntry) => string | undefined;
-	rootSessionManager?: SessionManager;
+	rootLedger?: UsageLedger;
 	maxDepth?: number;
 }
 
@@ -119,12 +119,10 @@ export function createSubagents({
 	remindSession,
 	disposeSession,
 	reportOf,
-	rootSessionManager,
+	rootLedger,
 	maxDepth: configuredDepth = Number.POSITIVE_INFINITY,
 }: SubagentsOptions): Subagents {
 	let maxDepth = validateMaxDepth(configuredDepth);
-	const rootLedger =
-		rootSessionManager && createUsageLedger(rootSessionManager);
 	const nodes = createIndexedTree<SubagentNode>();
 	const pending = createPendingWork(fail);
 	const cleanupErrors: unknown[] = [];

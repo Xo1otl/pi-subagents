@@ -8,17 +8,19 @@ import {
 import type {
 	SessionEntry,
 	SessionManager,
+	UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 
 export const SUBAGENT_USAGE_KIND = "pi-subagents";
 
-export interface UsageLedger {
-	readonly manager: SessionManager;
-	readonly sessionId: string;
-}
+export type UsageLedger = (record: UsageRecord) => void;
 
 export function createUsageLedger(manager: SessionManager): UsageLedger {
-	return { manager, sessionId: manager.getSessionId() };
+	const sessionId = manager.getSessionId();
+	return ({ kind, provider, model, usage, note }) => {
+		if (manager.getSessionId() === sessionId)
+			manager.appendUsage(kind, provider, model, usage, note);
+	};
 }
 
 export function billUsage(
@@ -27,15 +29,14 @@ export function billUsage(
 	model: Model<Api>,
 	usage: Usage,
 ): void {
-	for (const { manager, sessionId } of ledgers)
-		if (manager.getSessionId() === sessionId)
-			manager.appendUsage(
-				SUBAGENT_USAGE_KIND,
-				model.provider,
-				model.id,
-				usage,
-				nodeId,
-			);
+	const record: UsageRecord = {
+		kind: SUBAGENT_USAGE_KIND,
+		provider: model.provider,
+		model: model.id,
+		usage,
+		note: nodeId,
+	};
+	for (const recordUsage of ledgers) recordUsage(record);
 }
 
 export interface RunSummary {

@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentSession,
+	SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import { ROOT, type Subagents } from "../runtime/index.ts";
+import { SUBAGENT_USAGE_KIND } from "../runtime/summary.ts";
 import {
 	charges,
 	checkpoint,
@@ -234,4 +238,30 @@ test("resumed billing remains fenced from a replacement root ledger", async () =
 	await tree.send("1", "resume");
 	expect(charges(session)).toHaveLength(0);
 	expect(session.getSessionStats().tokens.total).toBe(0);
+});
+
+test("root subagent billing emits entry_appended via pi.appendUsage", async () => {
+	const { session, tree } = await rootSession();
+	const appended: Extract<SessionEntry, { type: "usage" }>[] = [];
+	const unsubscribe = session.subscribe((event) => {
+		if (
+			event.type === "entry_appended" &&
+			event.entry.type === "usage" &&
+			event.entry.kind === SUBAGENT_USAGE_KIND
+		)
+			appended.push(event.entry);
+	});
+	try {
+		await session.prompt("nest:1");
+		await settled(session, tree);
+	} finally {
+		unsubscribe();
+	}
+	expect(appended).toHaveLength(1);
+	expect(appended[0]).toMatchObject({
+		type: "usage",
+		kind: SUBAGENT_USAGE_KIND,
+		note: "1",
+		usage: { totalTokens: 3 },
+	});
 });

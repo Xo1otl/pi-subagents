@@ -9,6 +9,7 @@ import {
 import { errorMessage } from "../runtime/errors.ts";
 import {
 	createSubagents,
+	createUsageLedger,
 	type Leftover,
 	ROOT,
 	type SpawnContext,
@@ -126,7 +127,9 @@ test("ledger write failures do not leave completed runs stuck running or prevent
 			throw new Error("ledger unavailable");
 		},
 	);
-	const runtime = runtimeFor(sessionStub(), { rootSessionManager });
+	const runtime = runtimeFor(sessionStub(), {
+		rootLedger: createUsageLedger(rootSessionManager),
+	});
 	await expect(runtime.start(ROOT, "initial", context).result).rejects.toThrow(
 		"ledger unavailable",
 	);
@@ -603,7 +606,9 @@ test("usage billing records the session's active model when switched mid-run", a
 		id: "switched-model",
 	};
 	const session = sessionStub({ model: switched });
-	const runtime = runtimeFor(session, { rootSessionManager });
+	const runtime = runtimeFor(session, {
+		rootLedger: createUsageLedger(rootSessionManager),
+	});
 	await runtime.start(ROOT, "task", context).result;
 	expect(rootSessionManager.getEntries()).toMatchObject([
 		{

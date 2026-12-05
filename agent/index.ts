@@ -12,9 +12,11 @@ import { Type } from "typebox";
 import { errorMessage } from "../runtime/errors.ts";
 import {
 	createSubagents,
+	createUsageLedger,
 	ROOT,
 	type SubagentResult,
 	type Subagents,
+	type UsageLedger,
 } from "../runtime/index.ts";
 import { type CommandHost, trackCommands } from "./commands.ts";
 import {
@@ -55,14 +57,14 @@ const EFFORTS = [
 ] as const satisfies readonly ThinkingLevel[];
 
 export function createSubagentRuntime({
-	rootSessionManager,
+	rootLedger,
 	maxDepth,
 }: {
-	rootSessionManager?: SessionManager;
+	rootLedger?: UsageLedger;
 	maxDepth?: number;
 } = {}): Subagents {
 	return createSubagents({
-		rootSessionManager,
+		rootLedger,
 		maxDepth,
 		createSession: (request) => createChildSession(request, headlessExtension),
 		remindSession: remindChildSession,
@@ -310,19 +312,32 @@ export function createSubagentIntegration(
 		flushAccounting(ctx);
 	});
 
+	function rootUsageLedger(
+		ctx: ExtensionContext,
+		manager: SessionManager,
+		sessionId: string,
+	): UsageLedger {
+		const fallback = createUsageLedger(manager);
+		return (record) => {
+			if (servesSession(ctx, manager, sessionId)) pi.appendUsage(record);
+			else fallback(record);
+		};
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		await teardown();
 		const manager = ctx.sessionManager as SessionManager;
+		const sessionId = manager.getSessionId();
 		const runtime =
 			owner?.runtime ??
 			createSubagentRuntime({
-				rootSessionManager: manager,
+				rootLedger: rootUsageLedger(ctx, manager, sessionId),
 				maxDepth: configuredMaxDepth(pi, ctx),
 			});
 		binding = {
 			runtime,
 			manager,
-			sessionId: manager.getSessionId(),
+			sessionId,
 			abortEpoch: 0,
 			accounting: [],
 			pendingCompletions: new Set(),
