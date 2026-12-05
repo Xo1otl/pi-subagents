@@ -691,13 +691,17 @@ describe("interaction and cleanup", () => {
 			}),
 		);
 		const release = await blockingTool(context);
+		const waitingTool = checkpoint();
 		await childExtension(context, "waiting", (pi) => {
 			pi.registerTool({
 				name: "waiting",
 				label: "Waiting",
 				description: "Waits until aborted",
 				parameters: Type.Object({}),
-				execute: (_id, _args, signal) => waiting(signal),
+				async execute(_id, _args, signal) {
+					await waitingTool.pass(signal);
+					return { content: [], details: undefined };
+				},
 			});
 		});
 		const started = tree.start(ROOT, "parent task", context);
@@ -706,7 +710,8 @@ describe("interaction and cleanup", () => {
 		child.open();
 		await until(() => parent?.session?.agent.hasQueuedMessages() === true);
 		release.open();
-		await until(() => seen === 1 && hasRunningTool(parent));
+		await waitingTool.reached;
+		expect(seen).toBe(1);
 		tree.interrupt("1");
 		await tree.send("1", "resume");
 		expect(await started.result).toMatchObject({

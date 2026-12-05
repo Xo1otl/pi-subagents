@@ -534,7 +534,7 @@ test.each([false, true])(
 			},
 		});
 		const started = tree.start(
-			"root",
+			ROOT,
 			"original",
 			spawnContext(
 				session.extensionRunner.createToolContext("original", undefined),

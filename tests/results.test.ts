@@ -18,8 +18,8 @@ import {
 	completionOutput,
 	removeOutputOnCleanup,
 	response,
-	theme,
 } from "./fixtures.ts";
+import { theme } from "./tui-harness.ts";
 
 function run(output: string): SubagentResult {
 	return {
@@ -93,21 +93,15 @@ test("renders partial calls and background receipts with switcher guidance", () 
 });
 
 test("a failed output-file write still produces bounded completion content and preserves usage", async () => {
-	const previous = process.env.TMPDIR;
-	let message: Awaited<ReturnType<typeof subagentCompletionMessage>>;
-	try {
-		process.env.TMPDIR = join(
-			tmpdir(),
-			`pi-subagents-missing-${crypto.randomUUID()}`,
-			"missing",
-		);
-		message = await subagentCompletionMessage(
-			run("large output\n".repeat(3000)),
-		);
-	} finally {
-		if (previous === undefined) delete process.env.TMPDIR;
-		else process.env.TMPDIR = previous;
-	}
+	const missingDir = join(
+		tmpdir(),
+		`pi-subagents-missing-${crypto.randomUUID()}`,
+		"missing",
+	);
+	const message = await subagentCompletionMessage(
+		run("large output\n".repeat(3000)),
+		missingDir,
+	);
 	const text = contentText(message.content);
 	expect(text).toContain("large output");
 	expect(Buffer.byteLength(text)).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);

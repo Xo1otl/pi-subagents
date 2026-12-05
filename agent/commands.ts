@@ -16,6 +16,7 @@ import type { Leftover, SessionOwner } from "../runtime/index.ts";
 import { servesSession } from "./context.ts";
 import {
 	isProcessGroupActive,
+	isValidProcessGroup,
 	UNKNOWN_STATUS_REPORT_MS,
 	waitForGroupToFinish,
 } from "./process-groups.ts";
@@ -46,11 +47,19 @@ interface TrackedSession {
 	readonly prefix: string | undefined;
 }
 
+const MAX_PREVIEW_CHARS = 200;
+
+function shellQuote(value: string): string {
+	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function commandPreview(command: string): string {
 	const lines = command.split("\n").filter((line) => line.trim());
 	const first = [...(lines[0]?.trim() ?? "")];
-	const preview = first.slice(0, 200).join("");
-	return first.length > 200 || lines.length > 1 ? `${preview} …` : preview;
+	const preview = first.slice(0, MAX_PREVIEW_CHARS).join("");
+	return first.length > MAX_PREVIEW_CHARS || lines.length > 1
+		? `${preview} …`
+		: preview;
 }
 
 function commandExit(job: CommandJob): CommandExitMessage {
@@ -85,7 +94,7 @@ async function recordedGroup(path: string): Promise<number | undefined> {
 		throw error;
 	}
 	const pgid = Number(pid.trim());
-	if (!/^\d+\s*$/.test(pid) || !Number.isSafeInteger(pgid) || pgid <= 1)
+	if (!/^\d+\s*$/.test(pid) || !isValidProcessGroup(pgid))
 		throw new Error(`Invalid command process group: ${pid}`);
 	return pgid;
 }
@@ -191,9 +200,8 @@ export function trackCommands(
 				options.onData(data);
 			};
 			try {
-				const quoted = `'${path.replaceAll("'", "'\\''")}'`;
 				return await from.shell.exec(
-					`command printf '%s\\n' "$$" > ${quoted} || exit\n${command}`,
+					`command printf '%s\\n' "$$" > ${shellQuote(path)} || exit\n${command}`,
 					cwd,
 					{ ...options, onData },
 				);
@@ -317,6 +325,9 @@ export function delegatedCommands({
 				if (runtime.get(id)?.cancelled) stopCommands();
 			});
 		});
-		pi.on("session_shutdown", () => unsubscribe());
+		pi.on("session_shutdown", () => {
+			unsubscribe();
+			unsubscribe = () => {};
+		});
 	};
 }

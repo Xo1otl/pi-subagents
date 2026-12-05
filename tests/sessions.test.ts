@@ -47,17 +47,17 @@ function addedGuidance(guidelines: readonly string[] | undefined): string {
 	return added[0] ?? "";
 }
 
-async function setup({
-	streamFn = stream((context) => answer(context, "ok")),
-	settings = {},
-	persist = false,
-}: {
-	persist?: boolean;
+interface SetupOptions {
 	streamFn?: Provider["streamSimple"];
 	settings?: Parameters<typeof SettingsManager.inMemory>[0];
-} = {}) {
+}
+
+async function childSetup({
+	streamFn = stream((context) => answer(context, "ok")),
+	settings = {},
+}: SetupOptions = {}) {
 	const context = await testContext(streamFn);
-	const { cwd, agentDir, model, thinkingLevel, modelRuntime } = context;
+	const { cwd, agentDir } = context;
 	const settingsManager = SettingsManager.create(cwd, agentDir);
 	await writeFile(
 		join(agentDir, "settings.json"),
@@ -67,6 +67,17 @@ async function setup({
 	await writeFile(join(cwd, "AGENTS.md"), "PROJECT_INSTRUCTIONS_MARKER");
 	await writeFile(join(agentDir, "AGENTS.md"), "USER_INSTRUCTIONS_MARKER");
 	await writeFile(join(agentDir, "APPEND_SYSTEM.md"), "APPEND_SYSTEM_MARKER");
+	const tree = testRuntime();
+	return { tree, context, cwd, agentDir, settingsManager };
+}
+
+async function setup({
+	persist = false,
+	...options
+}: SetupOptions & { persist?: boolean } = {}) {
+	const { tree, context, cwd, agentDir, settingsManager } =
+		await childSetup(options);
+	const { model, thinkingLevel, modelRuntime } = context;
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
 		agentDir,
@@ -87,14 +98,15 @@ async function setup({
 			: SessionManager.inMemory(cwd),
 	});
 	onCleanup(async () => {
-		await parent.extensionRunner.emit({
-			type: "session_shutdown",
-			reason: "quit",
-		});
+		try {
+			await parent.extensionRunner.emit({
+				type: "session_shutdown",
+				reason: "quit",
+			});
+		} catch {}
 		parent.dispose();
 	});
 	await parent.bindExtensions({ mode: "rpc" });
-	const tree = testRuntime();
 	return { parent, tree, context, cwd, agentDir };
 }
 
@@ -242,7 +254,7 @@ test("saves each child's session in a directory named after its parent's file", 
 });
 
 test("children of an in-memory parent stay in memory", async () => {
-	const { tree, context } = await setup({ streamFn: hierarchyStream });
+	const { tree, context } = await childSetup({ streamFn: hierarchyStream });
 	await tree.start(ROOT, "nest:1", context).result;
 	expect(tree.tree()).toHaveLength(2);
 	for (const node of tree.tree())
@@ -380,7 +392,7 @@ test("a subagent's prompt gives its role while its parent's task runs, and drops
 });
 
 test("configured web search remains available throughout nested delegation", async () => {
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		settings: { defaultTools: ["read", "grep"] },
 		streamFn: stream((context) => {
 			const text = lastText(context);
@@ -419,7 +431,7 @@ test("configured web search remains available throughout nested delegation", asy
 });
 
 test("runs recursive delegation through pi's codemode extension", async () => {
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		settings: { defaultTools: ["+codemode"] },
 		streamFn: stream((context) => {
 			const text = lastText(context);
@@ -445,7 +457,7 @@ test("runs recursive delegation through pi's codemode extension", async () => {
 });
 
 test("uses configured MCP servers during nested delegation", async () => {
-	const { tree, context, cwd } = await setup({
+	const { tree, context, cwd } = await childSetup({
 		streamFn: stream((context) => {
 			const completion = lastCompletion(context);
 			if (completion) return answer(context, completion.output);
@@ -481,7 +493,7 @@ test("uses configured MCP servers during nested delegation", async () => {
 test.each([false, true])(
 	"respects the project-trust decision (%p) when discovering project settings and resources",
 	async (projectTrusted) => {
-		const { tree, context, cwd } = await setup({
+		const { tree, context, cwd } = await childSetup({
 			settings: { transport: "sse" },
 		});
 		await mkdir(join(cwd, ".pi"));
@@ -538,7 +550,7 @@ test("runs standard extension permission and result hooks in the child's context
 });
 
 test("a normally installed subagents extension shares the explicit child ownership and hierarchy", async () => {
-	const { tree, context, agentDir } = await setup({
+	const { tree, context, agentDir } = await childSetup({
 		streamFn: hierarchyStream,
 	});
 	const settings = SettingsManager.create(context.cwd, agentDir).getSettings();
@@ -560,6 +572,11 @@ test("a normally installed subagents extension shares the explicit child ownersh
 			expect(
 				extensions?.extensions.filter((entry) => entry.tools.has(tool)),
 			).toHaveLength(1);
+		const delegation = extensions?.extensions.find((entry) =>
+			entry.tools.has("subagent"),
+		);
+		expect(delegation?.commands.size).toBe(0);
+		expect(delegation?.shortcuts.size).toBe(0);
 	}
 });
 
@@ -581,7 +598,7 @@ test("nested spawning uses the child's current public model and thinking selecti
 
 test("uses retries from standard settings and bills all attempts", async () => {
 	let attempts = 0;
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		settings: {
 			retry: {
 				enabled: true,
@@ -608,7 +625,7 @@ test("uses retries from standard settings and bills all attempts", async () => {
 
 test("standard compaction preserves final output and summarization usage", async () => {
 	const output = "final output survives ".repeat(20);
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		settings: {
 			compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 10 },
 		},
@@ -642,7 +659,7 @@ test("standard compaction preserves final output and summarization usage", async
 
 test("dispatches standard extension commands without sending them to the model, which then reports", async () => {
 	const requests: string[] = [];
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		streamFn: stream((context) => {
 			requests.push(JSON.stringify(context.messages));
 			return report("pong");
@@ -670,7 +687,7 @@ test("dispatches standard extension commands without sending them to the model, 
 test("cancellation during async standard input hooks stops the later agent loop", async () => {
 	const hook = checkpoint();
 	let modelCalls = 0;
-	const { tree, context } = await setup({
+	const { tree, context } = await childSetup({
 		streamFn: stream(() => {
 			modelCalls++;
 			return response("must not run");

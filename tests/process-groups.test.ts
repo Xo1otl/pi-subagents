@@ -141,7 +141,6 @@ test("an unreadable group is tracked and its listener gets the unknown notice th
 		],
 	});
 	const job = backgroundJob(session.sessionManager.getCwd(), "unreadable");
-	onCleanup(job.release);
 	await session.prompt("start");
 	const pgid = await job.pgid();
 	expect(notices).toMatchObject([
@@ -197,4 +196,6 @@ test("Linux process names cannot impersonate a zombie state or a group ID", () =
 	expect(liveProcessGroup(stat("S"))).toBe(42);
 	for (const state of ["Z", "X", "x"])
 		expect(liveProcessGroup(stat(state))).toBeUndefined();
+	for (const malformed of ["108 no-parens S 17 42", "108 (cmd) S 17 bad"])
+		expect(() => liveProcessGroup(malformed)).toThrow("Invalid process status");
 });

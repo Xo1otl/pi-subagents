@@ -20,12 +20,13 @@ const LIMITS = {
 
 async function boundedOutput(
 	output: string,
+	tempDir: string,
 ): Promise<{ text: string; fullOutputPath?: string }> {
 	const truncated = truncateHead(output, LIMITS);
 	if (!truncated.truncated) return { text: truncated.content };
 	let directory: string | undefined;
 	try {
-		directory = await mkdtemp(join(tmpdir(), "pi-subagents-output-"));
+		directory = await mkdtemp(join(tempDir, "pi-subagents-output-"));
 		const fullOutputPath = join(directory, "output.txt");
 		await writeFile(fullOutputPath, output, "utf8");
 		return {
@@ -47,8 +48,9 @@ async function boundedOutput(
 
 export async function subagentCompletionMessage(
 	result: SubagentResult,
+	tempDir = tmpdir(),
 ): Promise<SubagentCompletionMessage> {
-	const { text, fullOutputPath } = await boundedOutput(result.output);
+	const { text, fullOutputPath } = await boundedOutput(result.output, tempDir);
 	const { id, status, error, usage } = result;
 	return {
 		customType: SUBAGENT_RESULT_TYPE,

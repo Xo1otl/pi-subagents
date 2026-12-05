@@ -14,6 +14,8 @@ test.each([
 	["(setsid nohup job > log 2>&1 &); sleep 90; cat log", 90],
 	["cmd &&\n  sleep 30\ntail log", 30],
 	["echo 'a;b' \"c # d\"; sleep 30 # wait", 30],
+	["echo { ; sleep 90", 90],
+	["printf %s {; sleep 30", 30],
 	[
 		"cat > run.sh <<'EOF'\nsleep 600\nEOF\nnohup ./run.sh > log 2>&1 &\nsleep 60; tail log",
 		60,
@@ -21,6 +23,7 @@ test.each([
 	["sleep 90 & echo started", 0],
 	["cd x && sleep 90 &", 0],
 	["(sleep 90; kill $pid) &", 0],
+	["{ sleep 60; }", 0],
 	["until check; do sleep 90; done", 0],
 	["nohup sh -c 'until check; do sleep 60; done' > log 2>&1 &", 0],
 	["x=$(sleep 30; date)", 0],

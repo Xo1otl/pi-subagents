@@ -25,19 +25,7 @@ import {
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
-	type Theme,
 } from "@earendil-works/pi-coding-agent";
-import {
-	type Component,
-	CURSOR_MARKER,
-	KeybindingsManager,
-	stripTerminalSequences,
-	type Terminal,
-	Text,
-	TUI_KEYBINDINGS,
-	TuiAltScreen,
-	visibleWidth,
-} from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	createSubagentIntegration,
@@ -48,7 +36,6 @@ import { REPORT_TOOL } from "../agent/protocol.ts";
 import { errorMessage } from "../runtime/errors.ts";
 import type { SpawnContext, Subagent, Subagents } from "../runtime/index.ts";
 import { SUBAGENT_USAGE_KIND } from "../runtime/summary.ts";
-import { SWITCHER_OVERLAY } from "../ui/switcher.ts";
 import protocolFixture, {
 	isProtocolMessage,
 	lastCompletion,
@@ -122,8 +109,6 @@ export function killGroup(pgid: number): void {
 		process.kill(-pgid, "SIGKILL");
 	} catch {}
 }
-
-export const theme = { fg: (_color: string, text: string) => text } as Theme;
 
 type CustomMessage = Extract<AgentMessage, { role: "custom" }>;
 
@@ -570,7 +555,14 @@ export function backgroundJob(cwd: string, name: string, launcher = "nohup") {
 	const gate = join(cwd, `${name}.release`);
 	const group = join(cwd, `${name}.pgid`);
 	const finished = join(cwd, `${name}.finished`);
-	const script = `while [ ! -f "${gate}" ]; do sleep 0.02; done; printf finished > "${finished}"`;
+	const script = `while [ -d "${cwd}" ] && [ ! -f "${gate}" ]; do sleep 0.02; done; printf finished > "${finished}"`;
+	onCleanup(async () => {
+		await writeFile(gate, "").catch(() => {});
+		try {
+			const pid = Number((await Bun.file(group).text()).trim());
+			if (Number.isSafeInteger(pid) && pid > 1) killGroup(pid);
+		} catch {}
+	});
 	return {
 		group,
 		finished,
@@ -600,89 +592,4 @@ export async function until(
 		await Bun.sleep(1);
 	}
 	throw new Error(`Timed out waiting until ${predicate}`);
-}
-
-export function fullscreen({ columns = 100, rows = 24 } = {}) {
-	let send = (_data: string) => {};
-	let mounted: Component | undefined;
-	const terminal: Terminal = {
-		columns,
-		rows,
-		kittyProtocolActive: false,
-		start(onInput) {
-			send = onInput;
-		},
-		stop() {},
-		drainInput: async () => {},
-		write() {},
-		moveBy() {},
-		hideCursor() {},
-		showCursor() {},
-		clearLine() {},
-		clearFromCursor() {},
-		clearScreen() {},
-		setTitle() {},
-		setProgress() {},
-		setProgramStatus() {},
-	};
-	const tui = new TuiAltScreen(terminal);
-	tui.addChild(
-		new Text(
-			Array.from({ length: 100 }, (_, i) => `ROOT_TRANSCRIPT ${i}`).join("\n"),
-			0,
-			0,
-		),
-	);
-	tui.start();
-	onCleanup(() => tui.stop());
-	const harness = {
-		tui,
-		keybindings: new KeybindingsManager({
-			...TUI_KEYBINDINGS,
-			"app.interrupt": { defaultKeys: "escape" },
-			"app.tools.expand": { defaultKeys: "ctrl+o" },
-			"app.thinking.toggle": { defaultKeys: "ctrl+t" },
-		}),
-		mount(component: Component) {
-			mounted = component;
-			const overlay = tui.showOverlay(component, SWITCHER_OVERLAY);
-			tui.renderNow();
-			return overlay;
-		},
-		input(data: string) {
-			send(data);
-			tui.renderNow();
-		},
-		mouse(button: number, x: number, y: number, release = false) {
-			send(`\x1b[<${button};${x + 1};${y + 1}${release ? "m" : "M"}`);
-			tui.renderNow();
-		},
-		click(x: number, y: number) {
-			harness.mouse(0, x, y);
-			harness.mouse(0, x, y, true);
-		},
-		screen(): string[] {
-			tui.renderNow();
-			return tui
-				.getScreenLines()
-				.map((line) => stripTerminalSequences(line).trimEnd());
-		},
-		text: () => harness.screen().join("\n"),
-		row(text: string): number {
-			const row = harness.screen().findIndex((line) => line.includes(text));
-			if (row < 0) throw new Error(`${text} is not visible`);
-			return row;
-		},
-		cursor(): { row: number; col: number } | undefined {
-			const lines = mounted?.render(columns) ?? [];
-			const row = lines.findIndex((line) => line.includes(CURSOR_MARKER));
-			const line = lines[row];
-			if (line === undefined) return undefined;
-			return {
-				row,
-				col: visibleWidth(line.slice(0, line.indexOf(CURSOR_MARKER))),
-			};
-		},
-	};
-	return harness;
 }

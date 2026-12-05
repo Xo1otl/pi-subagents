@@ -35,11 +35,13 @@ export function createIndexedTree<Node extends TreeNode>() {
 
 	function preorder(): Node[] {
 		const result: Node[] = [];
-		const stack = childrenOf(ROOT).toReversed();
-		for (let node = stack.pop(); node; node = stack.pop()) {
-			result.push(node);
-			for (const child of childrenOf(node.id).toReversed()) stack.push(child);
-		}
+		const visit = (parentId: string) => {
+			for (const child of childrenOf(parentId)) {
+				result.push(child);
+				visit(child.id);
+			}
+		};
+		visit(ROOT);
 		return result;
 	}
 

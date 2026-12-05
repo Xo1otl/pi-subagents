@@ -90,13 +90,19 @@ export function foregroundSleepSeconds(command: string): number {
 	let pending = 0;
 	let start = true;
 	let sleeping = false;
+	let previous = "";
 	for (const token of shellTokens(command)) {
 		const atStart: boolean = start;
 		if (token === "\n" && atStart) continue;
+		const prev = previous;
+		previous = token;
 		start = OPERATORS.has(token) || (atStart && KEYWORDS.has(token));
 		const closer = CLOSERS.get(token);
 		if (token === closers.at(-1) && (atStart || token === ")")) closers.pop();
-		else if (closer && (atStart || token === "(" || token === "{")) {
+		else if (
+			closer &&
+			(atStart || token === "(" || (token === "{" && prev === ")"))
+		) {
 			closers.push(closer);
 			sleeping = false;
 		} else if (closers.length) continue;

@@ -1,35 +1,34 @@
 import { setImmediate } from "node:timers/promises";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model, Usage } from "@earendil-works/pi-ai";
 import type {
 	AgentSession,
-	CreateAgentSessionOptions,
 	ExtensionError,
 	SessionEntry,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { errorMessage } from "./errors.ts";
-import { type SubagentToolExecution, updateLiveTools } from "./live-tools.ts";
+import { updateLiveTools } from "./live-tools.ts";
+import {
+	type ActiveRun,
+	type InputOrigin,
+	type Notice,
+	type SpawnContext,
+	type Subagent,
+	SubagentNode,
+} from "./node.ts";
 import { createPendingWork, type Leftover } from "./pending-work.ts";
 import {
+	billUsage,
+	createUsageLedger,
 	type RunSummary,
-	SUBAGENT_USAGE_KIND,
 	summarizeOwnUsage,
 	summarizeRun,
+	type UsageLedger,
 } from "./summary.ts";
 import { createIndexedTree, ROOT } from "./tree.ts";
 
 export type { SubagentToolExecution } from "./live-tools.ts";
+export type { Notice, SpawnContext, Subagent } from "./node.ts";
 export type { Leftover } from "./pending-work.ts";
-
-export interface SpawnContext
-	extends Pick<CreateAgentSessionOptions, "agentDir" | "modelRuntime"> {
-	cwd: string;
-	model: Model<Api>;
-	thinkingLevel?: ThinkingLevel;
-	projectTrusted: boolean;
-	parentSession?: string;
-}
+export { ROOT } from "./tree.ts";
 
 export interface SessionOwner {
 	runtime: Subagents;
@@ -55,26 +54,6 @@ export interface SubagentsOptions {
 	reportOf: (entry: SessionEntry) => string | undefined;
 	rootSessionManager?: SessionManager;
 	maxDepth?: number;
-}
-
-export { ROOT } from "./tree.ts";
-
-export type Notice = Parameters<AgentSession["sendCustomMessage"]>[0];
-
-export interface Subagent {
-	readonly id: string;
-	readonly parentId: string;
-	readonly depth: number;
-	readonly instructions: string;
-	readonly session?: AgentSession;
-	readonly context: SpawnContext;
-	readonly status: "running" | RunSummary["status"];
-	readonly error?: string;
-	readonly cancelled: boolean;
-	readonly interrupted: boolean;
-	readonly delegated: boolean;
-	readonly liveTools: ReadonlyMap<string, SubagentToolExecution>;
-	readonly queuedInput: readonly string[];
 }
 
 export interface SubagentResult extends RunSummary {
@@ -113,54 +92,24 @@ export interface Subagents {
 	dispose(): Promise<void>;
 }
 
-type InputOrigin = "parent" | "user";
-
-interface ActiveRun {
-	readonly origin: InputOrigin;
-	reminded: boolean;
-	preflight: Promise<unknown>;
-}
-
-interface SubagentNode extends Subagent {
-	session?: AgentSession;
-	status: Subagent["status"];
-	error?: string;
-	cancelled: boolean;
-	interruption?: PromiseWithResolvers<void>;
-	readonly liveTools: Map<string, SubagentToolExecution>;
-	readonly pendingInput: Set<{ readonly text: string }>;
-	readonly queuedNotices: Set<Notice>;
-	readonly heldNotices: Notice[];
-	run?: ActiveRun;
-	unsubscribe?: () => void;
-}
-
-interface UsageLedger {
-	manager: SessionManager;
-	sessionId: string;
-}
-
-function usageLedger(manager: SessionManager): UsageLedger {
-	return { manager, sessionId: manager.getSessionId() };
-}
-
-function bill(
-	ledgers: readonly UsageLedger[],
-	node: Subagent,
-	usage: Usage,
-): void {
-	const { provider, id } = node.context.model;
-	for (const { manager, sessionId } of ledgers)
-		if (manager.getSessionId() === sessionId)
-			manager.appendUsage(SUBAGENT_USAGE_KIND, provider, id, usage, node.id);
-}
-
-function recordError(node: SubagentNode, error: unknown): void {
-	node.error ??= errorMessage(error);
+function createListeners() {
+	const callbacks = new Set<() => void>();
+	return {
+		subscribe(listener: () => void): () => void {
+			callbacks.add(listener);
+			return () => callbacks.delete(listener);
+		},
+		emit(): void {
+			for (const listener of callbacks) listener();
+		},
+		clear(): void {
+			callbacks.clear();
+		},
+	};
 }
 
 function validateMaxDepth(depth: number): number {
-	if (!(depth >= 1 && (Number.isInteger(depth) || depth === Infinity)))
+	if (!(depth >= 1 && (Number.isSafeInteger(depth) || depth === Infinity)))
 		throw new RangeError(`Invalid subagent max depth: ${depth}`);
 	return depth;
 }
@@ -174,17 +123,14 @@ export function createSubagents({
 	maxDepth: configuredDepth = Number.POSITIVE_INFINITY,
 }: SubagentsOptions): Subagents {
 	let maxDepth = validateMaxDepth(configuredDepth);
-	const rootLedger = rootSessionManager && usageLedger(rootSessionManager);
+	const rootLedger =
+		rootSessionManager && createUsageLedger(rootSessionManager);
 	const nodes = createIndexedTree<SubagentNode>();
 	const pending = createPendingWork(fail);
 	const cleanupErrors: unknown[] = [];
-	const listeners = new Set<() => void>();
-	const depthListeners = new Set<() => void>();
+	const listeners = createListeners();
+	const depthListeners = createListeners();
 	let closing: Promise<void> | undefined;
-
-	function changed(): void {
-		for (const listener of listeners) listener();
-	}
 
 	function assertOpen(): void {
 		if (closing) throw new Error("Subagents have been shut down.");
@@ -192,7 +138,7 @@ export function createSubagents({
 
 	function fail(id: string, error: unknown): void {
 		const node = nodes.get(id);
-		if (node?.run) recordError(node, error);
+		if (node?.run) node.recordError(error);
 		else cleanupErrors.push(error);
 	}
 
@@ -213,37 +159,17 @@ export function createSubagents({
 			throw new Error(
 				`Subagent depth limit reached: ${parentId} is at the maximum depth (${maxDepth}).`,
 			);
-		const id = nodes.nextId(parentId);
-		const node: SubagentNode = {
-			id,
+		const node = new SubagentNode(
+			nodes.nextId(parentId),
 			parentId,
 			depth,
 			instructions,
 			context,
-			status: "running",
-			cancelled: false,
-			liveTools: new Map(),
-			pendingInput: new Set(),
-			queuedNotices: new Set(),
-			heldNotices: [],
-			get interrupted() {
-				return node.interruption !== undefined;
-			},
-			get delegated() {
-				return node.run?.origin === "parent";
-			},
-			get queuedInput() {
-				return [
-					...(node.session?.getSteeringMessages() ?? []),
-					...(node.session?.getFollowUpMessages() ?? []),
-					...Array.from(node.pendingInput, ({ text }) => text),
-				];
-			},
-		};
+		);
 		nodes.add(node);
 		const result = run(node, instructions, "parent");
 		void result.catch(() => {});
-		return { id, result };
+		return { id: node.id, result };
 	}
 
 	function trackCompletion(
@@ -251,8 +177,8 @@ export function createSubagents({
 		completion: Promise<void>,
 		leftover?: Leftover,
 	): void {
-		const run = nodes.get(parentId)?.run;
-		if (run) run.reminded = false;
+		const active = nodes.get(parentId)?.run;
+		if (active) active.reminded = false;
 		pending.track(parentId, completion, leftover);
 	}
 
@@ -277,11 +203,11 @@ export function createSubagents({
 			!node.cancelled && !closing && (!input || node.pendingInput.has(input));
 		const prompt = previous.then(async () => {
 			try {
-				if (input && node.interruption && live())
+				if (input && node.interrupted && live())
 					await node.session?.waitForIdle();
 				const session = node.session;
 				if (!session || !live()) return;
-				if (input) endInterruption(node);
+				if (input && node.resolveInterruption()) listeners.emit();
 				await session.prompt(instructions, {
 					streamingBehavior: "steer",
 					preflightResult: accepted,
@@ -302,20 +228,29 @@ export function createSubagents({
 		if (node.run) {
 			if (node.cancelled) throw new Error(`Subagent ${id} is stopping.`);
 			const prompt = submit(node, node.run, instructions, "user");
-			changed();
+			listeners.emit();
 			await prompt;
-			changed();
+			listeners.emit();
 		} else await run(node, instructions, "user");
 	}
 
-	function wake(
+	async function wake(
 		node: SubagentNode,
 		session: AgentSession,
 		notice: Notice,
 		deliverAs: "steer" | "followUp",
 	): Promise<void> {
-		if (session.isStreaming) node.queuedNotices.add(notice);
-		return session.sendCustomMessage(notice, { deliverAs, triggerTurn: true });
+		const queued = session.isStreaming;
+		if (queued) node.queuedNotices.add(notice);
+		try {
+			await session.sendCustomMessage(notice, {
+				deliverAs,
+				triggerTurn: true,
+			});
+		} catch (error) {
+			if (queued) node.queuedNotices.delete(notice);
+			throw error;
+		}
 	}
 
 	async function notify(
@@ -327,7 +262,7 @@ export function createSubagents({
 		const session = node?.session;
 		if (!node || !session) throw new Error(`Subagent ${id} has no session.`);
 		if (node.cancelled || closing) return;
-		if (node.interruption) {
+		if (node.interrupted) {
 			node.heldNotices.push(notice);
 			return;
 		}
@@ -336,17 +271,9 @@ export function createSubagents({
 
 	function releaseHeld(node: SubagentNode): void {
 		const session = node.session;
-		if (!session || node.interruption) return;
+		if (!session || node.interrupted) return;
 		for (const notice of node.heldNotices.splice(0))
 			trackCompletion(node.id, wake(node, session, notice, "steer"));
-	}
-
-	function endInterruption(node: SubagentNode): void {
-		const interruption = node.interruption;
-		if (!interruption) return;
-		node.interruption = undefined;
-		interruption.resolve();
-		changed();
 	}
 
 	async function initialize(node: SubagentNode): Promise<void> {
@@ -357,11 +284,11 @@ export function createSubagents({
 				onCreated: (session) => attach(node, session),
 				onError: ({ error }) => {
 					fail(node.id, new Error(error));
-					changed();
+					listeners.emit();
 				},
 			});
 		} catch (error) {
-			recordError(node, error);
+			node.recordError(error);
 			const session = node.session;
 			node.session = undefined;
 			if (session) await detach(node, session);
@@ -377,9 +304,13 @@ export function createSubagents({
 			if (node.cancelled || closing) abort(node.id);
 			firstEntry ??= node.session?.sessionManager.getEntries().length;
 		} catch (error) {
-			recordError(node, error);
+			node.recordError(error);
 		}
 		return firstEntry ?? 0;
+	}
+
+	async function remind(session: AgentSession): Promise<void> {
+		await remindSession(session);
 	}
 
 	async function run(
@@ -387,10 +318,7 @@ export function createSubagents({
 		instructions: string,
 		origin: InputOrigin,
 	): Promise<SubagentResult> {
-		node.cancelled = false;
-		node.status = "running";
-		node.error = undefined;
-		node.liveTools.clear();
+		node.resetForRun();
 		const ready = prepareRun(node);
 		const active: ActiveRun = {
 			origin,
@@ -402,13 +330,13 @@ export function createSubagents({
 		const ledgers: UsageLedger[] = rootLedger ? [rootLedger] : [];
 		for (const ancestor of nodes.ancestors(node)) {
 			if (ancestor.session)
-				ledgers.push(usageLedger(ancestor.session.sessionManager));
+				ledgers.push(createUsageLedger(ancestor.session.sessionManager));
 			if (ancestor.run) trackCompletion(ancestor.id, settlement.promise);
 		}
 		trackCompletion(ROOT, settlement.promise);
 		void submit(node, active, instructions, origin);
 		try {
-			changed();
+			listeners.emit();
 			const firstEntry = await ready;
 			for (;;) {
 				try {
@@ -416,7 +344,7 @@ export function createSubagents({
 					await node.session?.waitForIdle();
 					if (pending.has(node.id) || node.session?.isIdle === false) continue;
 				} catch (error) {
-					recordError(node, error);
+					node.recordError(error);
 				}
 				if (node.interruption) {
 					await node.interruption.promise;
@@ -431,21 +359,23 @@ export function createSubagents({
 				});
 				if (unreported && !active.reminded && node.session && !closing) {
 					active.reminded = true;
-					pending.track(
-						node.id,
-						Promise.resolve(node.session).then(remindSession),
-					);
+					pending.track(node.id, remind(node.session));
 					continue;
 				}
 				node.status = summary.status;
 				node.error = summary.error;
-				bill(ledgers, node, summarizeOwnUsage(entries));
+				billUsage(
+					ledgers,
+					node.id,
+					node.session?.model ?? node.context.model,
+					summarizeOwnUsage(entries),
+				);
 				return { id: node.id, ...summary };
 			}
 		} finally {
 			node.run = undefined;
 			settlement.resolve();
-			changed();
+			listeners.emit();
 		}
 	}
 
@@ -463,19 +393,14 @@ export function createSubagents({
 		node.unsubscribe?.();
 		node.session = session;
 		node.unsubscribe = session.subscribe((event) => {
-			if ((node.cancelled || node.interruption) && event.type === "agent_start")
+			if ((node.cancelled || node.interrupted) && event.type === "agent_start")
 				stopSession(session);
 			if (event.type === "message_end" && event.message.role === "custom")
-				for (const notice of node.queuedNotices)
-					if (
-						notice.content === event.message.content &&
-						notice.details === event.message.details
-					)
-						node.queuedNotices.delete(notice);
+				node.acknowledgeNotice(event.message);
 			updateLiveTools(node.liveTools, event);
-			changed();
+			listeners.emit();
 		});
-		changed();
+		listeners.emit();
 	}
 
 	async function detach(
@@ -504,41 +429,28 @@ export function createSubagents({
 	}
 
 	function clearQueue(node: SubagentNode): string[] {
-		const lost = [...node.queuedNotices];
-		node.queuedNotices.clear();
-		let input: string[] = [];
-		try {
-			const queued = node.session?.clearQueue();
-			if (queued) input = [...queued.steering, ...queued.followUp];
-		} catch (error) {
-			cleanupErrors.push(error);
-		}
+		const { input, lostNotices } = node.clearSessionQueue((error) =>
+			cleanupErrors.push(error),
+		);
 		if (!node.cancelled && !closing) {
-			node.heldNotices.push(...lost);
+			node.heldNotices.push(...lostNotices);
 			releaseHeld(node);
 		}
 		return input;
 	}
 
 	function withdraw(node: SubagentNode): string[] {
-		const input = Array.from(node.pendingInput, ({ text }) => text);
-		node.pendingInput.clear();
-		return [...clearQueue(node), ...input];
+		const pendingInput = node.withdrawPendingInput();
+		return [...clearQueue(node), ...pendingInput];
 	}
 
 	function interrupt(id: string): string[] {
+		if (closing) return [];
 		const node = nodes.get(id);
-		if (
-			node?.status !== "running" ||
-			node.cancelled ||
-			node.interruption ||
-			closing
-		)
-			return [];
-		node.interruption = Promise.withResolvers();
+		if (!node?.beginInterruption()) return [];
 		const input = withdraw(node);
 		if (node.session) stopSession(node.session);
-		changed();
+		listeners.emit();
 		return input;
 	}
 
@@ -548,11 +460,11 @@ export function createSubagents({
 			if (node.status !== "running") continue;
 			node.cancelled = true;
 			node.heldNotices.length = 0;
-			endInterruption(node);
+			node.resolveInterruption();
 			const input = withdraw(node);
 			if (input.length) discarded.set(node.id, input);
 			if (node.session) stopSession(node.session);
-			changed();
+			listeners.emit();
 		}
 		return discarded;
 	}
@@ -571,7 +483,7 @@ export function createSubagents({
 				throw new AggregateError(cleanupErrors, "Subagent cleanup failed.");
 		});
 		abort();
-		changed();
+		listeners.emit();
 		return closing;
 	}
 
@@ -586,19 +498,13 @@ export function createSubagents({
 			assertOpen();
 			if (override === maxDepth) return;
 			maxDepth = validateMaxDepth(override);
-			for (const listener of depthListeners) listener();
+			depthListeners.emit();
 		},
-		onMaxDepthChange(listener) {
-			depthListeners.add(listener);
-			return () => depthListeners.delete(listener);
-		},
+		onMaxDepthChange: depthListeners.subscribe,
 		canSpawn: (parentId) => (nodes.get(parentId)?.depth ?? 0) < maxDepth,
 		get: (id) => nodes.get(id),
 		tree: nodes.preorder,
-		subscribe(listener) {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
+		subscribe: listeners.subscribe,
 		start,
 		trackCompletion,
 		leftovers,

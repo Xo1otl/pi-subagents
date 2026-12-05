@@ -1,11 +1,42 @@
 import {
+	type Api,
 	type AssistantMessage,
 	contentText,
+	type Model,
 	type Usage,
 } from "@earendil-works/pi-ai";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type {
+	SessionEntry,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
 
 export const SUBAGENT_USAGE_KIND = "pi-subagents";
+
+export interface UsageLedger {
+	readonly manager: SessionManager;
+	readonly sessionId: string;
+}
+
+export function createUsageLedger(manager: SessionManager): UsageLedger {
+	return { manager, sessionId: manager.getSessionId() };
+}
+
+export function billUsage(
+	ledgers: readonly UsageLedger[],
+	nodeId: string,
+	model: Model<Api>,
+	usage: Usage,
+): void {
+	for (const { manager, sessionId } of ledgers)
+		if (manager.getSessionId() === sessionId)
+			manager.appendUsage(
+				SUBAGENT_USAGE_KIND,
+				model.provider,
+				model.id,
+				usage,
+				nodeId,
+			);
+}
 
 export interface RunSummary {
 	status: "done" | "error" | "aborted";
@@ -70,7 +101,7 @@ export function summarizeOwnUsage(entries: readonly SessionEntry[]): Usage {
 	);
 }
 
-export interface RunOutcome {
+interface RunOutcome {
 	cancelled: boolean;
 	error?: string;
 	reportOf?: (entry: SessionEntry) => string | undefined;

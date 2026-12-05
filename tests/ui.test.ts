@@ -2,7 +2,6 @@ import { expect, mock, test } from "bun:test";
 import {
 	CustomEditor,
 	type ExtensionUIContext,
-	getSelectListTheme,
 	type KeybindingsManager,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
@@ -16,7 +15,6 @@ import { SUBAGENT_RESULT_TYPE } from "../agent/protocol.ts";
 import extension from "../index.ts";
 import { SWITCHER_OVERLAY } from "../ui/switcher.ts";
 import {
-	fullscreen,
 	lastCustomMessage,
 	lastText,
 	onCleanup,
@@ -24,16 +22,19 @@ import {
 	response,
 	stream,
 	taskText,
-	theme,
 	toolCall,
 	until,
 	waiting,
 } from "./fixtures.ts";
+import {
+	type EditorFactory,
+	editorTheme,
+	fullscreen,
+	KEYS,
+	theme,
+} from "./tui-harness.ts";
 
 type Custom = ExtensionUIContext["custom"];
-type EditorFactory = ReturnType<ExtensionUIContext["getEditorComponent"]>;
-
-const left = "\x1b[D";
 
 const dispatch = stream((context, options) => {
 	if (context.messages.at(-1)?.role === "toolResult")
@@ -58,10 +59,6 @@ async function interactive() {
 	const terminal = fullscreen({ columns: 80 });
 	const { tui } = terminal;
 	const keybindings = terminal.keybindings as KeybindingsManager;
-	const editorTheme = {
-		borderColor: (text: string) => text,
-		selectList: getSelectListTheme(),
-	};
 	let editor: EditorComponent = new CustomEditor(tui, editorTheme, keybindings);
 	tui.addChild(editor);
 	tui.setFocus(editor);
@@ -137,8 +134,8 @@ test("the root opens the switcher from /subagents and from Left-Left at its edit
 	const rootEditor = editor();
 	await ui.bind();
 	expect(editor()).toBe(rootEditor);
-	terminal.input(left);
-	terminal.input(left);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.left);
 	expect(custom).not.toHaveBeenCalled();
 	const run = session.prompt("delegate");
 	await until(() => ui.indicator().includes("2 running"));
@@ -151,18 +148,18 @@ test("the root opens the switcher from /subagents and from Left-Left at its edit
 		overlayOptions: SWITCHER_OVERLAY,
 	});
 	expect(ui.header()).toContain("Subagent 1.1");
-	terminal.input("\x1b");
+	terminal.input(KEYS.esc);
 	await open;
 	expect(terminal.text()).toContain("ROOT_TRANSCRIPT");
 
 	editor().setText("root draft");
-	terminal.input("\x01");
-	terminal.input(left);
-	terminal.input(left);
+	terminal.input(KEYS.ctrlA);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.left);
 	await until(ui.switcherOpen);
 	expect(editor().getText()).toBe("root draft");
 	expect(ui.header()).toContain("Subagents · 2");
-	terminal.input("\x1b");
+	terminal.input(KEYS.esc);
 	await until(() => !ui.switcherOpen());
 	expect(terminal.tui.getFocusedComponent()).toBe(editor());
 
@@ -171,11 +168,11 @@ test("the root opens the switcher from /subagents and from Left-Left at its edit
 	expect(ui.indicator()).toContain("2 running");
 	const stopping = session.prompt("/subagents 1");
 	await until(ui.switcherOpen);
-	terminal.input("\x03");
+	terminal.input(KEYS.ctrlC);
 	await until(() => ui.indicator().includes("1 running · 1 interrupted"));
-	terminal.input("\x03");
+	terminal.input(KEYS.ctrlC);
 	await until(() => widgets.size === 0);
-	terminal.input("\x1b");
+	terminal.input(KEYS.esc);
 	await stopping;
 });
 
@@ -200,8 +197,8 @@ test("reload releases the indicator and the editor of running subagents; a rebou
 	await ui.bind();
 	expect(ui.editorFactory()).toBeDefined();
 	expect(setWidget).not.toHaveBeenCalled();
-	terminal.input(left);
-	terminal.input(left);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.left);
 	expect(custom).not.toHaveBeenCalled();
 
 	await session.extensionRunner.emit({

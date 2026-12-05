@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { SUBAGENT_RESULT_TYPE } from "../agent/protocol.ts";
 import extension from "../index.ts";
-import { parentSession, theme } from "./fixtures.ts";
+import { parentSession } from "./fixtures.ts";
+import { theme } from "./tui-harness.ts";
 
 const renderOptions = {
 	outputPad: 0,
@@ -69,11 +71,11 @@ test.each([false, true])(
 		expect(result).toContain("/subagents 1");
 		expect(visits).toBe(1);
 		const completionRenderer =
-			session.extensionRunner.getMessageRenderer("subagent-result");
+			session.extensionRunner.getMessageRenderer(SUBAGENT_RESULT_TYPE);
 		expect(completionRenderer).toBeDefined();
 		const message = {
 			role: "custom" as const,
-			customType: "subagent-result",
+			customType: SUBAGENT_RESULT_TYPE,
 			display: true,
 			timestamp: 0,
 			details: { id: "1", status: "done" },

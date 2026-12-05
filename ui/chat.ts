@@ -1,7 +1,6 @@
 import type { KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import type {
 	Focusable,
-	Keybinding,
 	TUI,
 	TuiMouseEvent,
 	TuiMouseEventResult,
@@ -89,15 +88,13 @@ export function createChat({
 	function scrollKey(data: string): number | undefined {
 		const page = Math.max(1, frame.height - 1);
 		const half = Math.max(1, Math.floor(frame.height / 2));
-		const steps: [Keybinding, number][] = [
-			["tui.altScreen.pageUp", -page],
-			["tui.altScreen.pageDown", page],
-			["tui.altScreen.halfPageUp", -half],
-			["tui.altScreen.halfPageDown", half],
-			["tui.altScreen.lineUp", -1],
-			["tui.altScreen.lineDown", 1],
-		];
-		return steps.find(([key]) => keybindings.matches(data, key))?.[1];
+		if (keybindings.matches(data, "tui.altScreen.pageUp")) return -page;
+		if (keybindings.matches(data, "tui.altScreen.pageDown")) return page;
+		if (keybindings.matches(data, "tui.altScreen.halfPageUp")) return -half;
+		if (keybindings.matches(data, "tui.altScreen.halfPageDown")) return half;
+		if (keybindings.matches(data, "tui.altScreen.lineUp")) return -1;
+		if (keybindings.matches(data, "tui.altScreen.lineDown")) return 1;
+		return undefined;
 	}
 
 	function header(node: Subagent | undefined, scroll: string): string {
@@ -143,6 +140,7 @@ export function createChat({
 			const bodyHeight = Math.max(0, height - composer.length - 2);
 			const rows = node ? transcript.render(node, width, preferences) : [];
 			const maxTop = Math.max(0, rows.length - bodyHeight);
+			if (pinnedTop !== undefined && pinnedTop >= maxTop) pinnedTop = undefined;
 			const top = Math.min(pinnedTop ?? maxTop, maxTop);
 			const visible = rows.slice(top, top + bodyHeight);
 			frame = {

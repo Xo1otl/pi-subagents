@@ -20,7 +20,6 @@ import {
 	model,
 	onCleanup,
 	response,
-	until,
 } from "./fixtures.ts";
 
 const context: SpawnContext = { cwd: "/unused", model, projectTrusted: false };
@@ -47,6 +46,8 @@ function sessionStub(overrides: Partial<AgentSession> = {}): AgentSession {
 		waitForIdle: async () => {},
 		abort: async () => {},
 		clearQueue: () => ({ steering: [], followUp: [] }),
+		getSteeringMessages: () => [],
+		getFollowUpMessages: () => [],
 		...overrides,
 	} as AgentSession;
 	return session;
@@ -412,9 +413,9 @@ test("disposal attempts every session and unsubscribe before reporting cleanup e
 });
 
 test("abort failures are observed and reported at shutdown without skipping disposal", async () => {
-	const gate = deferred();
+	const prompt = checkpoint();
 	const session = sessionStub({
-		prompt: async () => gate.promise,
+		prompt: () => prompt.pass(),
 		abort: async () => {
 			throw new Error("abort failed");
 		},
@@ -422,9 +423,9 @@ test("abort failures are observed and reported at shutdown without skipping disp
 	const disposeSession = mock(async () => {});
 	const runtime = runtimeFor(session, { disposeSession });
 	const started = runtime.start(ROOT, "task", context);
-	await until(() => runtime.get("1")?.session !== undefined);
+	await prompt.reached;
 	runtime.abort("1");
-	gate.resolve();
+	prompt.open();
 	expect((await started.result).status).toBe("aborted");
 	expect(await cleanupErrors(runtime.dispose())).toEqual(["abort failed"]);
 	expect(disposeSession).toHaveBeenCalledTimes(1);
@@ -537,4 +538,79 @@ test("liveTools retains full raw snapshots, authoritative terminal results, and 
 	await runtime.send("1", "next run");
 	expect(toolsInNextRun).toBe(0);
 	expect(runtime.get("1")?.liveTools.size).toBe(0);
+});
+
+test("failed notify while streaming does not replay a ghost notice on a later interrupt", async () => {
+	const prompt = checkpoint();
+	let calls = 0;
+	const sendCustomMessage = mock(async () => {
+		calls++;
+		if (calls === 1) throw new Error("send failed");
+	});
+	const session = sessionStub({
+		isStreaming: true,
+		prompt: async () => {
+			await prompt.pass();
+			reply(session, "done");
+		},
+		sendCustomMessage,
+	});
+	const runtime = runtimeFor(session);
+	const started = runtime.start(ROOT, "task", context);
+	await prompt.reached;
+	await expect(
+		runtime.notify(
+			"1",
+			{ customType: "notice", content: "lost", display: true },
+			"steer",
+		),
+	).rejects.toThrow("send failed");
+	runtime.interrupt("1");
+	prompt.open();
+	await runtime.send("1", "resume");
+	await started.result;
+	expect(sendCustomMessage).toHaveBeenCalledTimes(1);
+});
+
+test("aborting an interrupted node notifies listeners once with consistent cancelled state", async () => {
+	const prompt = checkpoint();
+	const session = sessionStub({ prompt: () => prompt.pass() });
+	const runtime = runtimeFor(session);
+	const started = runtime.start(ROOT, "task", context);
+	await prompt.reached;
+	runtime.interrupt("1");
+	const snapshots: { cancelled: boolean; interrupted: boolean }[] = [];
+	const unsubscribe = runtime.subscribe(() => {
+		const node = runtime.get("1");
+		if (node)
+			snapshots.push({
+				cancelled: node.cancelled,
+				interrupted: node.interrupted,
+			});
+	});
+	runtime.abort("1");
+	unsubscribe();
+	expect(snapshots).toEqual([{ cancelled: true, interrupted: false }]);
+	prompt.open();
+	expect((await started.result).status).toBe("aborted");
+});
+
+test("usage billing records the session's active model when switched mid-run", async () => {
+	const rootSessionManager = SessionManager.inMemory();
+	const switched = {
+		...model,
+		provider: "switched-provider",
+		id: "switched-model",
+	};
+	const session = sessionStub({ model: switched });
+	const runtime = runtimeFor(session, { rootSessionManager });
+	await runtime.start(ROOT, "task", context).result;
+	expect(rootSessionManager.getEntries()).toMatchObject([
+		{
+			type: "usage",
+			provider: "switched-provider",
+			model: "switched-model",
+			note: "1",
+		},
+	]);
 });

@@ -1,14 +1,19 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { REPORT_TOOL } from "../agent/protocol.ts";
-import type { Subagent, SubagentToolExecution } from "../runtime/index.ts";
+import {
+	ROOT,
+	type Subagent,
+	type SubagentToolExecution,
+} from "../runtime/index.ts";
 import {
 	createTranscriptRenderer,
 	type TranscriptPreferences,
 } from "../ui/transcript.ts";
-import { model, report, response, theme, toolCall } from "./fixtures.ts";
+import { model, report, response, toolCall } from "./fixtures.ts";
+import { theme } from "./tui-harness.ts";
 
 function node(
 	messages: AgentMessage[] = [],
@@ -16,7 +21,7 @@ function node(
 ): Subagent & { liveTools: Map<string, SubagentToolExecution> } {
 	return {
 		id: "1",
-		parentId: "root",
+		parentId: ROOT,
 		depth: 1,
 		instructions: "task",
 		context: { cwd: "/unused", model, projectTrusted: false },
@@ -72,11 +77,9 @@ test("a report shows its result, not the receipt the model read back", () => {
 			isError: false,
 		},
 	]);
-	const rows = text(createTranscriptRenderer(theme), agent)
-		.split("\n")
-		.map((row) => row.trimEnd());
-	expect(rows).toEqual([
-		`▸ ${REPORT_TOOL} [done]`,
+	const rows = text(createTranscriptRenderer(theme), agent).split("\n");
+	expect(rows[0]).toBe(`▸ ${REPORT_TOOL} [done]`);
+	expect(rows.slice(1).map((row) => row.trimEnd())).toEqual([
 		"FULL_REPORT",
 		"second line",
 	]);
@@ -234,4 +237,26 @@ test("sanitizes untrusted controls, respects terminal columns and invalidates ca
 			expect(visibleWidth(row.text)).toBeLessThanOrEqual(width);
 			expect(row.text).not.toContain("\n");
 		}
+});
+
+test("bash execution blocks hit the render cache across repeated renders", () => {
+	const fg = mock((_name: string, value: string) => value);
+	const renderer = createTranscriptRenderer({ fg });
+	const agent = node([
+		{
+			role: "bashExecution",
+			command: "echo hi",
+			output: "hi",
+			exitCode: 0,
+			cancelled: false,
+			truncated: false,
+			timestamp: 1,
+		},
+	]);
+	const prefs = preferences();
+	const first = renderer.render(agent, 80, prefs);
+	const calls = fg.mock.calls.length;
+	expect(calls).toBeGreaterThan(0);
+	expect(renderer.render(agent, 80, prefs)).toEqual(first);
+	expect(fg).toHaveBeenCalledTimes(calls);
 });

@@ -93,7 +93,12 @@ export function createSubagentSwitcher({
 	function cycle(delta: number): string | undefined {
 		const nodes = runtime.tree();
 		if (!nodes.length) return undefined;
-		const index = chosen ? nodes.findIndex((node) => node.id === chosen) : 0;
+		const index = chosen
+			? Math.max(
+					0,
+					nodes.findIndex((node) => node.id === chosen),
+				)
+			: 0;
 		return nodes[(index + delta + nodes.length) % nodes.length]?.id;
 	}
 

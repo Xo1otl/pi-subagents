@@ -98,10 +98,31 @@ export function createSubagentIntegration(
 	const owner = sessionOwner(pi.events);
 	const parentId = owner?.id ?? ROOT;
 	let binding: SessionBinding | undefined;
-	if (owner) registerReporting(pi, owner);
-	else {
+	if (owner) {
+		registerReporting(pi, owner);
+		pi.on("agent_start", (_event, ctx) => {
+			const source = current(ctx);
+			if (!source) return;
+			source.stopWatchingAbort?.();
+			const signal = ctx.signal;
+			const fence = () => {
+				if (!source.runtime.get(owner.id)?.interrupted) source.abortEpoch++;
+			};
+			signal?.addEventListener("abort", fence, { once: true });
+			if (signal?.aborted) fence();
+			source.stopWatchingAbort = () =>
+				signal?.removeEventListener("abort", fence);
+		});
+	} else {
 		trackCommands(pi, rootCommands());
 		registerDepthCommand(pi, (ctx) => current(ctx)?.runtime);
+		const releaseAfterIdleWork = (_event: unknown, ctx: ExtensionContext) => {
+			const source = current(ctx);
+			if (source?.held.length) setImmediate(() => releaseIfIdle(source, ctx));
+		};
+		pi.on("session_compact", releaseAfterIdleWork);
+		pi.on("session_compact_failed", releaseAfterIdleWork);
+		pi.on("session_tree", releaseAfterIdleWork);
 	}
 
 	function rootCommands(): CommandHost {
@@ -260,19 +281,6 @@ export function createSubagentIntegration(
 		}
 	}
 
-	pi.on("agent_start", (_event, ctx) => {
-		const source = current(ctx);
-		if (!owner || !source) return;
-		source.stopWatchingAbort?.();
-		const signal = ctx.signal;
-		const fence = () => {
-			if (!source.runtime.get(owner.id)?.interrupted) source.abortEpoch++;
-		};
-		signal?.addEventListener("abort", fence, { once: true });
-		if (signal?.aborted) fence();
-		source.stopWatchingAbort = () =>
-			signal?.removeEventListener("abort", fence);
-	});
 	pi.on("message_end", (event, ctx) => {
 		const source = current(ctx);
 		if (
@@ -281,9 +289,12 @@ export function createSubagentIntegration(
 			event.message.customType !== SUBAGENT_RESULT_TYPE
 		)
 			return;
-		for (const message of source.pendingCompletions)
-			if (message.details === event.message.details)
+		for (const message of source.pendingCompletions) {
+			if (message.details === event.message.details) {
 				source.pendingCompletions.delete(message);
+				break;
+			}
+		}
 	});
 	pi.on("agent_settled", async (event, ctx) => {
 		const source = current(ctx);
@@ -298,13 +309,6 @@ export function createSubagentIntegration(
 		}
 		flushAccounting(ctx);
 	});
-	const releaseAfterIdleWork = (_event: unknown, ctx: ExtensionContext) => {
-		const source = binding;
-		if (source?.held.length) setImmediate(() => releaseIfIdle(source, ctx));
-	};
-	pi.on("session_compact", releaseAfterIdleWork);
-	pi.on("session_compact_failed", releaseAfterIdleWork);
-	pi.on("session_tree", releaseAfterIdleWork);
 
 	pi.on("session_start", async (_event, ctx) => {
 		await teardown();

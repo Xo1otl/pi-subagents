@@ -39,9 +39,12 @@ const idle = (tree: Subagents) =>
 const exits = (tree: Subagents) =>
 	customMessages(tree.get("1")?.session?.messages, COMMAND_EXIT_TYPE);
 
-test.each(["nohup", ""])(
-	"%s background commands keep an idle agent running, including commands added while waiting",
-	async (launcher) => {
+test.each([
+	["with nohup", "nohup"],
+	["without nohup", ""],
+] as const)(
+	"background commands (%s) keep an idle agent running, including commands added while waiting",
+	async (_label, launcher) => {
 		const tree = testRuntime();
 		const context = await spawnContext(
 			stream((ctx) => {

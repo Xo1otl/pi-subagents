@@ -17,7 +17,6 @@ import {
 	customMessages,
 	lastCustomMessage,
 	lastText,
-	onCleanup,
 	remoteBash,
 	response,
 	rootSession,
@@ -49,7 +48,6 @@ async function setup(
 		}),
 	});
 	job = backgroundJob(session.sessionManager.getCwd(), "parent");
-	onCleanup(job.release);
 	return { session, tree, job };
 }
 

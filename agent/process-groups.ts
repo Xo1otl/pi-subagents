@@ -64,7 +64,7 @@ export async function isProcessGroupActive(
 		if (hasErrorCode(error, "ESRCH")) return false;
 		throw error;
 	}
-	if (process.platform === "linux") return hasLiveMember(pgid);
+	if (process.platform === "linux") return hasLiveMember(pgid, signal);
 	const { stdout } = await exec("ps", ["-A", "-o", "pgid=,stat="], {
 		signal,
 		timeout: 5000,
@@ -78,8 +78,12 @@ export async function isProcessGroupActive(
 	});
 }
 
+export function isValidProcessGroup(pgid: number): boolean {
+	return Number.isSafeInteger(pgid) && pgid > 1;
+}
+
 function assertProcessGroup(pgid: number): void {
-	if (!Number.isSafeInteger(pgid) || pgid <= 1)
+	if (!isValidProcessGroup(pgid))
 		throw new Error(`Invalid process group: ${pgid}`);
 	if (process.platform === "win32")
 		throw new Error(
@@ -88,17 +92,28 @@ function assertProcessGroup(pgid: number): void {
 }
 
 export function liveProcessGroup(stat: string): number | undefined {
-	const [state, , group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ", 3);
-	if (!state || !group) throw new Error(`Invalid process status: ${stat}`);
+	const end = stat.lastIndexOf(")");
+	if (end < 0) throw new Error(`Invalid process status: ${stat}`);
+	const [state, , group] = stat.slice(end + 2).split(" ", 3);
+	if (!state || !group || !/^\d+$/.test(group))
+		throw new Error(`Invalid process status: ${stat}`);
 	return /^[ZXx]/.test(state) ? undefined : Number(group);
 }
 
-async function hasLiveMember(pgid: number): Promise<boolean> {
-	for (const entry of await readdir("/proc")) {
+async function hasLiveMember(
+	pgid: number,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	const entries = await readdir("/proc");
+	signal?.throwIfAborted();
+	for (const entry of entries) {
 		if (!/^\d+$/.test(entry)) continue;
 		let stat: string;
 		try {
-			stat = await readFile(`/proc/${entry}/stat`, "utf8");
+			stat = await readFile(`/proc/${entry}/stat`, {
+				encoding: "utf8",
+				signal,
+			});
 		} catch (error) {
 			if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ESRCH"))
 				continue;

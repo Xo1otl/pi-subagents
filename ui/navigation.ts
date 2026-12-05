@@ -25,8 +25,10 @@ function atTextStart(editor: TextCursor): boolean {
 export function createPasteGuard(): (data: string) => boolean {
 	let pasting = false;
 	return (data) => {
-		const pasted = pasting || data.includes("\x1b[200~");
-		if (pasted) pasting = !data.includes("\x1b[201~");
+		const start = data.lastIndexOf("\x1b[200~");
+		const end = data.lastIndexOf("\x1b[201~");
+		const pasted = pasting || start >= 0;
+		if (start >= 0 || end >= 0) pasting = start > end;
 		return pasted;
 	};
 }
@@ -54,20 +56,24 @@ type EditorFactory = NonNullable<
 	ReturnType<ExtensionUIContext["getEditorComponent"]>
 >;
 
+function isEditorComponent(value: unknown): value is EditorComponent {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"getText" in value &&
+		typeof value.getText === "function" &&
+		"setText" in value &&
+		typeof value.setText === "function" &&
+		"handleInput" in value &&
+		typeof value.handleInput === "function"
+	);
+}
+
 function focusedEditor(tui: TUI): EditorComponent | undefined {
 	const renderer = tui as TUI &
 		Partial<Pick<TuiAltScreen, "getFocusedComponent">>;
 	const editor = renderer.getFocusedComponent?.();
-	if (
-		editor &&
-		"getText" in editor &&
-		typeof editor.getText === "function" &&
-		"setText" in editor &&
-		typeof editor.setText === "function" &&
-		typeof editor.handleInput === "function"
-	)
-		return editor as EditorComponent;
-	return undefined;
+	return isEditorComponent(editor) ? editor : undefined;
 }
 
 export function bindDoubleLeftNavigation(

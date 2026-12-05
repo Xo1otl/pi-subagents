@@ -5,7 +5,6 @@ import { createSubagentSwitcher } from "../ui/switcher.ts";
 import {
 	blockingTool,
 	chatting,
-	fullscreen,
 	hasRunningTool,
 	lastText,
 	onCleanup,
@@ -15,12 +14,10 @@ import {
 	spawnContext,
 	stream,
 	testRuntime,
-	theme,
 	toolCall,
 	until,
 } from "./fixtures.ts";
-
-const left = "\x1b[D";
+import { fullscreen, KEYS, theme } from "./tui-harness.ts";
 
 async function setup({
 	agents = true,
@@ -74,17 +71,17 @@ test("the compact picker lists every descendant's status, task and context below
 	]);
 	expect(terminal.cursor()).toBeUndefined();
 	const selected = () => terminal.screen().find((line) => line.startsWith(">"));
-	terminal.input("\x1b[A");
+	terminal.input(KEYS.up);
 	expect(selected()).toStartWith("> 1 [");
-	terminal.input("\x1b[C");
+	terminal.input(KEYS.right);
 	expect(selected()).toStartWith(">   1.1 [");
-	terminal.input(left);
+	terminal.input(KEYS.left);
 	expect(selected()).toStartWith("> 1 [");
-	terminal.input(left);
+	terminal.input(KEYS.left);
 	expect(selected()).toStartWith("> 1 [");
-	for (let i = 0; i < 3; i++) terminal.input("\x1b[B");
+	for (let i = 0; i < 3; i++) terminal.input(KEYS.down);
 	expect(selected()).toStartWith("> 2 [");
-	terminal.input("\x1b[C");
+	terminal.input(KEYS.right);
 	expect(terminal.screen()[0]).toContain("Subagent 2 · 3/3 · done · ctx");
 	expect(terminal.text()).not.toContain("ROOT_TRANSCRIPT");
 	expect(terminal.cursor()).toEqual({
@@ -113,39 +110,39 @@ test("each agent keeps its draft, undo and history across Tab and the picker; En
 	const messages = (id: string) =>
 		JSON.stringify(tree.get(id)?.session?.messages);
 	terminal.input("alpha");
-	terminal.input("\n");
+	terminal.input(KEYS.newline);
 	terminal.input("beta");
-	terminal.input("\t");
+	terminal.input(KEYS.tab);
 	expect(header()).toContain("Subagent 1.1 · 2/3");
 	expect(composer()).not.toContain("beta");
 	terminal.input("message the leaf");
-	terminal.input("\r");
+	terminal.input(KEYS.enter);
 	await until(() => messages("1.1").includes("message the leaf"));
 	expect(messages("1")).not.toContain("message the leaf");
 	terminal.input("leaf draft");
-	terminal.input("\t");
+	terminal.input(KEYS.tab);
 	expect(header()).toContain("Subagent 2");
-	terminal.input("\t");
+	terminal.input(KEYS.tab);
 	expect(composer()).toContain("alpha\nbeta");
-	terminal.input(left);
+	terminal.input(KEYS.left);
 	terminal.input("X");
 	expect(composer()).toContain("alpha\nbetXa");
-	terminal.input("\x1b[45;5u");
+	terminal.input(KEYS.ctrlUndo);
 	expect(composer()).toContain("alpha\nbeta");
-	terminal.input("\x1b[Z");
+	terminal.input(KEYS.shiftTab);
 	expect(header()).toContain("Subagent 2");
-	terminal.input(left);
-	terminal.input(left);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.left);
 	expect(header()).toContain("Subagents · 3");
-	terminal.input("\x1b[A");
-	terminal.input("\r");
+	terminal.input(KEYS.up);
+	terminal.input(KEYS.enter);
 	expect(header()).toContain("Subagent 1.1");
 	expect(composer()).toContain("leaf draft");
-	terminal.input("\x15");
-	terminal.input("\x1b[A");
+	terminal.input(KEYS.ctrlU);
+	terminal.input(KEYS.up);
 	expect(composer()).toContain("message the leaf");
-	terminal.input("\x1b[Z");
-	terminal.input("\r");
+	terminal.input(KEYS.shiftTab);
+	terminal.input(KEYS.enter);
 	await until(() => messages("1").includes("alpha\\nbeta"));
 });
 
@@ -155,26 +152,33 @@ test("Left twice at the text start returns to the picker; nothing inside a brack
 	});
 	const sent = mock(() => {});
 	tree.subscribe(sent);
-	for (const chunk of ["\x1b[200~", left, left, "\t", "\x1b", "\x1b[201~"])
+	for (const chunk of [
+		KEYS.pasteStart,
+		KEYS.left,
+		KEYS.left,
+		KEYS.tab,
+		KEYS.esc,
+		KEYS.pasteEnd,
+	])
 		terminal.input(chunk);
 	expect(done).not.toHaveBeenCalled();
 	expect(header()).toContain("Subagent 1 ");
 	expect(composer()).toContain("[D[D");
-	terminal.input("\x15");
-	terminal.input("\x1b[200~first\nsecond\x1b[201~");
-	for (let i = 0; i < "first\nsecond".length; i++) terminal.input(left);
+	terminal.input(KEYS.ctrlU);
+	terminal.input(`${KEYS.pasteStart}first\nsecond${KEYS.pasteEnd}`);
+	for (let i = 0; i < "first\nsecond".length; i++) terminal.input(KEYS.left);
 	expect(header()).toContain("Subagent 1 ");
-	terminal.input(left);
-	terminal.input("\x1b[200~\x1b[201~");
-	terminal.input(left);
-	terminal.input("\t");
-	terminal.input("\x1b[Z");
-	terminal.input(left);
+	terminal.input(KEYS.left);
+	terminal.input(`${KEYS.pasteStart}${KEYS.pasteEnd}`);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.tab);
+	terminal.input(KEYS.shiftTab);
+	terminal.input(KEYS.left);
 	expect(header()).toContain("Subagent 1 ");
-	terminal.input(left);
+	terminal.input(KEYS.left);
 	expect(header()).toContain("Subagents · 3");
 	expect(terminal.cursor()).toBeUndefined();
-	terminal.input("\r");
+	terminal.input(KEYS.enter);
 	terminal.input("X");
 	expect(composer()).toContain("Xfirst\nsecond");
 	expect(sent).not.toHaveBeenCalled();
@@ -186,7 +190,7 @@ test("Ctrl+C stops the selected subtree, and runtime shutdown closes the switche
 	const child = tree.start("1.1", "wait", context).result;
 	await until(() => Boolean(tree.get("1.1.1")?.session?.isStreaming));
 	expect(terminal.text()).toContain("1.1.1 [running]");
-	terminal.input("\x03");
+	terminal.input(KEYS.ctrlC);
 	await child;
 	expect(tree.get("1.1.1")?.status).toBe("aborted");
 	const siblings = Promise.all([
@@ -198,7 +202,7 @@ test("Ctrl+C stops the selected subtree, and runtime shutdown closes the switche
 	await siblings;
 	expect(done).toHaveBeenCalledTimes(1);
 	expect(terminal.text()).toContain("ROOT_TRANSCRIPT");
-	terminal.input("\x1b");
+	terminal.input(KEYS.esc);
 	expect(done).toHaveBeenCalledTimes(1);
 });
 
@@ -221,12 +225,12 @@ test("Ctrl+C interrupts a turn, returning queued input to the draft; pressed aga
 	expect(hasRunningTool(tree.get("1"))).toBe(true);
 	expect(terminal.text()).toContain("Ctrl+C interrupt");
 	terminal.input("QUEUED_MESSAGE");
-	terminal.input("\r");
+	terminal.input(KEYS.enter);
 	await until(() => tree.get("1")?.queuedInput.length === 1);
 	expect(terminal.text()).toContain("queued");
 	expect(terminal.text()).toContain("QUEUED_MESSAGE");
 	terminal.input("newer draft");
-	terminal.input("\x03");
+	terminal.input(KEYS.ctrlC);
 	expect(composer()).toContain("QUEUED_MESSAGE\n\nnewer draft");
 	expect(terminal.text()).not.toContain("queued");
 	await tree.settled("1");
@@ -234,7 +238,7 @@ test("Ctrl+C interrupts a turn, returning queued input to the draft; pressed aga
 	expect(header()).toContain("Subagent 1 · 1/1 · interrupted");
 	expect(terminal.text()).toContain("Ctrl+C stop");
 	expect(Bun.peek.status(result)).toBe("pending");
-	terminal.input("\x03");
+	terminal.input(KEYS.ctrlC);
 	expect((await result).status).toBe("aborted");
 	expect(composer()).toContain("QUEUED_MESSAGE\n\nnewer draft");
 });
@@ -245,7 +249,7 @@ test("context usage is unknown during startup, then shows the latest request in 
 		columns: 100,
 	});
 	expect(terminal.text()).toContain("No subagents yet.");
-	terminal.input("\r");
+	terminal.input(KEYS.enter);
 	const usage = {
 		...response("").usage,
 		input: 20_000,
@@ -268,7 +272,7 @@ test("context usage is unknown during startup, then shows the latest request in 
 	);
 	const release = await blockingTool(context);
 	const result = tree.start(ROOT, "monitor", context).result;
-	terminal.input("\r");
+	terminal.input(KEYS.enter);
 	expect(header()).toContain("Subagent 1 · 1/1 · running · ctx ?");
 	await until(() => tree.get("1")?.liveTools.size === 1);
 	expect(header()).toContain("ctx 50k/100k (50.0%)");
@@ -284,8 +288,8 @@ test("context usage is unknown during startup, then shows the latest request in 
 	expect(header()).toContain("ctx 61k/100k (61.0%)");
 	for (const parent of ["1", "1.1"])
 		await tree.start(parent, "a very long task ".repeat(20), context).result;
-	terminal.input(left);
-	terminal.input(left);
+	terminal.input(KEYS.left);
+	terminal.input(KEYS.left);
 	const rows = terminal.screen();
 	expect(rows.find((line) => line.includes("1 [done]"))).toEndWith("61.0%");
 	expect(rows.find((line) => line.includes("1.1.1 [done]"))).toEndWith("61.0%");
@@ -293,13 +297,13 @@ test("context usage is unknown during startup, then shows the latest request in 
 
 test("closing unsubscribes at once, and cleanup is idempotent", async () => {
 	const { tree, terminal, switcher, done } = await setup();
-	terminal.input("\x1b");
+	terminal.input(KEYS.esc);
 	expect(done).toHaveBeenCalledTimes(1);
 	expect(terminal.text()).toContain("ROOT_TRANSCRIPT");
 	const renders = spyOn(terminal.tui, "requestRender");
 	await tree.send("1", "continues after closing the switcher");
 	expect(renders).not.toHaveBeenCalled();
 	switcher.dispose();
-	switcher.handleInput("\x1b");
+	switcher.handleInput(KEYS.esc);
 	expect(done).toHaveBeenCalledTimes(1);
 });

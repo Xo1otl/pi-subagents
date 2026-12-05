@@ -17,11 +17,11 @@ import {
 	spawnContext,
 	stream,
 	testRuntime,
-	theme,
 	toolCall,
 	until,
 	waiting,
 } from "./fixtures.ts";
+import { createEditorUI, theme } from "./tui-harness.ts";
 
 type Widget = string[] | ((tui: TUI, theme: Theme) => Component);
 
@@ -32,15 +32,10 @@ function setup(bind = true) {
 		if (content) widgets.set(key, content);
 		else widgets.delete(key);
 	});
-	let editorFactory: ReturnType<ExtensionUIContext["getEditorComponent"]>;
-	const getEditorComponent = () => editorFactory;
-	const setEditorComponent = (factory: typeof editorFactory) => {
-		editorFactory = factory;
-	};
 	const ui: Pick<
 		ExtensionUIContext,
 		"setWidget" | "getEditorComponent" | "setEditorComponent"
-	> = { setWidget, getEditorComponent, setEditorComponent };
+	> = { setWidget, ...createEditorUI() };
 	const dispose = bind ? bindRunningIndicator(runtime, ui) : () => {};
 	onCleanup(dispose);
 	const render = (width = 100, currentTheme = theme) =>

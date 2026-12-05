@@ -184,10 +184,33 @@ function argumentPreview(args: unknown): string {
 	return "";
 }
 
-const BLOCK_FIELDS = ["text", "label", "status", "args", "nested"] as const;
+const BLOCK_FIELDS = ["kind", "text", "label", "status", "nested"] as const;
+
+function sameArgs(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a) || Array.isArray(b)) return false;
+	const aKeys = Object.keys(a);
+	const bKeys = Object.keys(b);
+	if (aKeys.length !== bKeys.length) return false;
+	const left = a as Record<string, unknown>;
+	const right = b as Record<string, unknown>;
+	return aKeys.every((key) => key in right && Object.is(left[key], right[key]));
+}
 
 function sameBlock(a: Block, b: Block): boolean {
-	return BLOCK_FIELDS.every((field) => a[field] === b[field]);
+	return (
+		BLOCK_FIELDS.every((field) => a[field] === b[field]) &&
+		sameArgs(a.args, b.args)
+	);
+}
+
+function formatArgs(args: unknown): string {
+	try {
+		return JSON.stringify(args, null, 2) ?? "";
+	} catch {
+		return String(args);
+	}
 }
 
 function renderTool(
@@ -204,15 +227,14 @@ function renderTool(
 			: block.status === "running"
 				? "warning"
 				: "success";
-	const header = `${block.nested ? "  " : ""}${expanded ? "▾" : "▸"} ${singleLine(block.label)} [${block.status}] ${singleLine(argumentPreview(block.args))}`;
+	const previewArg = singleLine(argumentPreview(block.args));
+	const header = `${block.nested ? "  " : ""}${expanded ? "▾" : "▸"} ${singleLine(block.label)} [${block.status}]${previewArg ? ` ${previewArg}` : ""}`;
 	const lines = [truncateToWidth(theme.fg(color, header), width)];
 	if (expanded && block.args !== undefined)
 		lines.push(
-			...new Text(
-				theme.fg("dim", plain(JSON.stringify(block.args, null, 2) ?? "")),
-				0,
-				0,
-			).render(width),
+			...new Text(theme.fg("dim", plain(formatArgs(block.args))), 0, 0).render(
+				width,
+			),
 		);
 	const output = text ? new Text(text, 0, 0).render(width) : [];
 	const preview = expanded

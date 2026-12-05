@@ -17,7 +17,7 @@ export function maxDepthSetting(settings: object): number | undefined {
 		return undefined;
 	const value = section.maxDepth;
 	if (value === undefined || value === null) return undefined;
-	if (typeof value === "number" && Number.isInteger(value) && value >= 1)
+	if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
 		return value;
 	throw new Error(
 		`Setting ${MAX_DEPTH_SETTING} must be a positive integer, not ${JSON.stringify(value)}.`,
@@ -105,5 +105,8 @@ export function registerSpawnTool<Params extends TSchema, Details>(
 		unsubscribe = owner.runtime.onMaxDepthChange(sync);
 		sync();
 	});
-	pi.on("session_shutdown", () => unsubscribe?.());
+	pi.on("session_shutdown", () => {
+		unsubscribe?.();
+		unsubscribe = undefined;
+	});
 }

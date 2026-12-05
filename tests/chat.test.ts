@@ -4,16 +4,15 @@ import { join } from "node:path";
 import { ROOT } from "../runtime/index.ts";
 import { createSubagentSwitcher } from "../ui/switcher.ts";
 import {
-	fullscreen,
 	onCleanup,
 	report,
 	spawnContext,
 	stream,
 	testRuntime,
-	theme,
 	toolCall,
 	until,
 } from "./fixtures.ts";
+import { fullscreen, KEYS, theme } from "./tui-harness.ts";
 
 async function setup(agents = 2) {
 	const tree = testRuntime();
@@ -50,7 +49,7 @@ test("history stays in place while output arrives; reaching the end or Ctrl+End 
 	);
 	expect(header()).toEndWith(" · live");
 	expect(transcript().at(-1)).toBe("history 79");
-	terminal.input("\x1b[5~");
+	terminal.input(KEYS.pageUp);
 	const paused = transcript();
 	expect(paused.at(-1)).toMatch(/^history \d+$/);
 	expect(paused.at(-1)).not.toBe("history 79");
@@ -65,18 +64,18 @@ test("history stays in place while output arrives; reaching the end or Ctrl+End 
 	expect(Number(/↓(\d+)$/.exec(header())?.[1])).toBeGreaterThanOrEqual(
 		below + 30,
 	);
-	terminal.input("\t");
-	terminal.input("\x1b[Z");
+	terminal.input(KEYS.tab);
+	terminal.input(KEYS.shiftTab);
 	expect(transcript()).toEqual(paused);
 	terminal.mouse(64, 10, 5);
 	expect(transcript().slice(1)).toEqual(paused.slice(0, -1));
-	terminal.input("\x1b[1;5H");
+	terminal.input(KEYS.ctrlHome);
 	expect(transcript()[0]).toBe("user");
-	terminal.input("\x1b[1;5F");
+	terminal.input(KEYS.ctrlEnd);
 	expect(transcript().at(-1)).toBe("arrival 29");
 	expect(header()).toEndWith(" · live");
-	terminal.input("\x1b[5~");
-	terminal.input("\x1b[6~");
+	terminal.input(KEYS.pageUp);
+	terminal.input(KEYS.pageDown);
 	expect(header()).toEndWith(" · live");
 	await tree.get("1")?.session?.sendCustomMessage({
 		customType: "incoming",
@@ -98,7 +97,7 @@ test("a real bash tool streams logs before exit; clicking its header toggles it 
 	const gate = join(context.cwd, "release-command");
 	const release = () => writeFile(gate, "release");
 	onCleanup(release);
-	const command = `printf 'FIRST_LOG\\n'; while [ ! -f '${gate}' ]; do sleep 0.01; done; printf 'LAST_LOG\\n'`;
+	const command = `printf 'FIRST_LOG\\n'; while [ -d '${context.cwd}' ] && [ ! -f '${gate}' ]; do sleep 0.01; done; printf 'LAST_LOG\\n'`;
 	const intro = Array.from({ length: 30 }, (_, i) => `intro ${i}`).join("\n");
 	const call = toolCall("bash", { command });
 	call.content.unshift({ type: "thinking", thinking: "PRIVATE_THINKING" });
@@ -122,14 +121,15 @@ test("a real bash tool streams logs before exit; clicking its header toggles it 
 	expect(text()).toContain('"command":');
 	await release();
 	expect((await result).status).toBe("done");
-	terminal.input("\x1b[1;5F");
+	terminal.input(KEYS.ctrlEnd);
 	expect(text()).toContain("LAST_LOG");
 	terminal.click(2, terminal.row("▾ bash [done]"));
 	expect(text()).toContain("▸ bash [done]");
-	terminal.input("\x0f");
+	expect(header()).toEndWith(" · live");
+	terminal.input(KEYS.ctrlO);
 	expect(text()).toContain("▾ bash [done]");
 	expect(text()).not.toContain("PRIVATE_THINKING");
-	terminal.input("\x14");
+	terminal.input(KEYS.ctrlT);
 	expect(transcript()).toContain("PRIVATE_THINKING");
 	expect(text()).toContain("▾ bash [done]");
 });
@@ -139,12 +139,12 @@ test("a late send failure stays with its own agent and keeps the message", async
 	const send = Promise.withResolvers<void>();
 	spyOn(tree, "send").mockReturnValue(send.promise);
 	terminal.input("message");
-	terminal.input("\r");
-	terminal.input("\t");
+	terminal.input(KEYS.enter);
+	terminal.input(KEYS.tab);
 	send.reject(new Error("late send failure"));
 	await send.promise.catch(() => {});
 	expect(terminal.text()).not.toContain("late send failure");
-	terminal.input("\x1b[Z");
+	terminal.input(KEYS.shiftTab);
 	expect(header()).toContain("late send failure");
 	expect(terminal.screen()[terminal.row("Message this") + 1]).toBe("message");
 });

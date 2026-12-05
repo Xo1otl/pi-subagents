@@ -15,7 +15,7 @@ export function plain(text: string): string {
 }
 
 export function singleLine(text: string): string {
-	return plain(text).replace(/\s+/g, " ");
+	return plain(text).replace(/\s+/g, " ").trim();
 }
 
 type Activity = Pick<Subagent, "status" | "cancelled" | "interrupted">;

@@ -14,6 +14,8 @@ export function updateLiveTools(
 	tools: Map<string, SubagentToolExecution>,
 	event: AgentSessionEvent,
 ): void {
+	const existing =
+		"toolCallId" in event ? tools.get(event.toolCallId) : undefined;
 	let update: Pick<SubagentToolExecution, "args" | "result" | "status">;
 	switch (event.type) {
 		case "tool_execution_start":
@@ -28,7 +30,7 @@ export function updateLiveTools(
 			break;
 		case "tool_execution_end":
 			update = {
-				args: tools.get(event.toolCallId)?.args,
+				args: existing?.args,
 				result: event.result,
 				status: event.isError ? "error" : "done",
 			};
@@ -40,8 +42,7 @@ export function updateLiveTools(
 	tools.set(toolCallId, {
 		toolCallId,
 		toolName,
-		parentToolCallId:
-			parentToolCallId ?? tools.get(toolCallId)?.parentToolCallId,
+		parentToolCallId: parentToolCallId ?? existing?.parentToolCallId,
 		...update,
 	});
 }
