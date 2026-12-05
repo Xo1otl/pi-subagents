@@ -88,7 +88,6 @@ function assertProcessGroup(pgid: number): void {
 }
 
 export function liveProcessGroup(stat: string): number | undefined {
-	// Linux's comm field is parenthesized and may itself contain spaces or ')'.
 	const [state, , group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ", 3);
 	if (!state || !group) throw new Error(`Invalid process status: ${stat}`);
 	return /^[ZXx]/.test(state) ? undefined : Number(group);

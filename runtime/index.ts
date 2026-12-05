@@ -372,7 +372,6 @@ export function createSubagents({
 		let firstEntry: number | undefined;
 		try {
 			firstEntry = node.session?.sessionManager.getEntries().length;
-			// Publish the running receipt before loading the child session.
 			await setImmediate();
 			if (!node.session && !node.cancelled && !closing) await initialize(node);
 			if (node.cancelled || closing) abort(node.id);
@@ -432,7 +431,6 @@ export function createSubagents({
 				});
 				if (unreported && !active.reminded && node.session && !closing) {
 					active.reminded = true;
-					// Wait for the reminder without counting it as new work to remind about.
 					pending.track(
 						node.id,
 						Promise.resolve(node.session).then(remindSession),

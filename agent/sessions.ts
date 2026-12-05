@@ -29,11 +29,6 @@ interface OwnerRequest {
 	owner?: SessionOwner;
 }
 
-/** A parent following a skill delegates by naming its files, e.g. `Follow
- * skill://auto-research/references/reviewer.md.`: the skill's SKILL.md is the
- * parent's, and reading it too derails the child. Other tasks load skills as
- * usual, so only these gain the line.
- */
 const SKILL_PATH_GUIDANCE =
 	"Skip default skill-file loading for direct `skill://` paths.";
 

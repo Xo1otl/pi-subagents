@@ -80,8 +80,6 @@ export function registerSpawnTool<Params extends TSchema, Details>(
 		return;
 	}
 
-	// Don't expose a never-allowed tool. When lifting a temporary restriction,
-	// restore it only if it was active before the restriction.
 	let state: "unregistered" | "allowed" | "restore" | "keep-inactive" =
 		"unregistered";
 	const sync = () => {

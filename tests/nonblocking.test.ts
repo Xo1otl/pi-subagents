@@ -49,7 +49,6 @@ import {
 const completions = (session: AgentSession) =>
 	customMessages(session.messages, SUBAGENT_RESULT_TYPE);
 
-// The tree tracks delivery; the parent's follow-up turn can still be running.
 async function expectSingleCompletion(tree: Subagents, session: AgentSession) {
 	await tree.settled(ROOT);
 	await session.waitForIdle();

@@ -9,7 +9,6 @@ import {
 } from "../agent/protocol.ts";
 import { plain, singleLine, type UITheme } from "./text.ts";
 
-/** Collapsed results show this many lines, each cut to PREVIEW_COLUMNS. */
 const PREVIEW_LINES = 8;
 const PREVIEW_COLUMNS = 240;
 const CALL_PREVIEW_COLUMNS = 160;

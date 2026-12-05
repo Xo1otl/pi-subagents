@@ -5,7 +5,6 @@ interface TreeNode {
 	readonly parentId: string;
 }
 
-/** Append-only: parents are registered before their children. ROOT is virtual. */
 export function createIndexedTree<Node extends TreeNode>() {
 	const byId = new Map<string, Node>();
 	const byParent = new Map<string, Node[]>();
@@ -44,8 +43,6 @@ export function createIndexedTree<Node extends TreeNode>() {
 		return result;
 	}
 
-	// Unlike display order, cancellation visits nodes in creation order. Keep
-	// the iterator live: a runtime listener may register more nodes mid-abort.
 	function* subtree(id: string): Generator<Node> {
 		if (id === ROOT) {
 			yield* byId.values();
