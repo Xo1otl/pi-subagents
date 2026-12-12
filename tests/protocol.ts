@@ -11,26 +11,21 @@ import {
 
 type CustomMessage = Extract<AgentMessage, { role: "custom" }>;
 const prefix = "pi-subagents-test-event:";
-export const PROTOCOL_TYPES: string[] = [
+const types = new Set<string>([
 	COMMAND_EXIT_TYPE,
 	COMMAND_UNKNOWN_TYPE,
 	SUBAGENT_RESULT_TYPE,
 	SUBAGENT_REMINDER_TYPE,
-];
-const types = new Set(PROTOCOL_TYPES);
-
-export function protocolMessages(
-	messages: readonly AgentMessage[],
-): AgentMessage[] {
-	return messages.map((message) =>
-		message.role === "custom" && types.has(message.customType)
-			? { ...message, content: prefix + JSON.stringify(message) }
-			: message,
-	);
-}
+]);
 
 export default function protocolFixture(pi: ExtensionAPI): void {
-	pi.on("context", (event) => ({ messages: protocolMessages(event.messages) }));
+	pi.on("context", ({ messages }) => ({
+		messages: messages.map((message) =>
+			message.role === "custom" && types.has(message.customType)
+				? { ...message, content: prefix + JSON.stringify(message) }
+				: message,
+		),
+	}));
 }
 
 type ProviderMessage = TranscriptContext["messages"][number];

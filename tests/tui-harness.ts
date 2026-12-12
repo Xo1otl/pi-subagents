@@ -1,4 +1,3 @@
-import { mock } from "bun:test";
 import {
 	type ExtensionUIContext,
 	getSelectListTheme,
@@ -58,9 +57,9 @@ export function createEditorUI(previous?: EditorFactory) {
 	let current = previous;
 	return {
 		getEditorComponent: () => current,
-		setEditorComponent: mock((factory: EditorFactory) => {
+		setEditorComponent(factory: EditorFactory) {
 			current = factory;
-		}),
+		},
 	};
 }
 

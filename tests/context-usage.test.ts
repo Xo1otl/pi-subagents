@@ -74,36 +74,31 @@ test("context scans are cached per session, branch, entries and effective model"
 		getContextUsage,
 	};
 	const session = state as unknown as AgentSession;
+	const scans = (target = session) => {
+		getContextUsage.mockClear();
+		readContextUsage(target);
+		readContextUsage(target);
+		return getContextUsage.mock.calls.length;
+	};
 	expect(readContextUsage(undefined)).toBeUndefined();
-	expect(readContextUsage(session)).toBeUndefined();
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(1);
+	expect(scans()).toBe(1);
+	expect(scans()).toBe(0);
 
 	usage = { tokens: 32_100, contextWindow: 100_000, percent: 32.1 };
 	const first = manager.appendMessage(response("first"));
+	expect(scans()).toBe(1);
 	expect(readContextUsage(session)).toBe(usage);
-	expect(readContextUsage(session)).toBe(usage);
-	expect(getContextUsage).toHaveBeenCalledTimes(2);
 	manager.appendMessage(response("second"));
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(3);
+	expect(scans()).toBe(1);
 	manager.branch(first);
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(4);
-
+	expect(scans()).toBe(1);
 	state.model = { ...model, contextWindow: 200_000 };
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(5);
+	expect(scans()).toBe(1);
 	state.routedModel = { model: { ...model, contextWindow: 1_000_000 } };
-	readContextUsage(session);
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(6);
-
-	manager.newSession();
-	readContextUsage(session);
-	manager.newSession();
-	readContextUsage(session);
-	expect(getContextUsage).toHaveBeenCalledTimes(8);
-	readContextUsage({ ...state } as unknown as AgentSession);
-	expect(getContextUsage).toHaveBeenCalledTimes(9);
+	expect(scans()).toBe(1);
+	for (let i = 0; i < 2; i++) {
+		manager.newSession();
+		expect(scans()).toBe(1);
+	}
+	expect(scans({ ...state } as unknown as AgentSession)).toBe(1);
 });

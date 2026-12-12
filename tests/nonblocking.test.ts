@@ -10,10 +10,6 @@ import {
 	DEFAULT_MAX_LINES,
 } from "@earendil-works/pi-coding-agent";
 import {
-	createSubagentIntegration,
-	type SubagentView,
-} from "../agent/index.ts";
-import {
 	COMMAND_EXIT_TYPE,
 	SUBAGENT_REMINDER_TYPE,
 	SUBAGENT_RESULT_TYPE,
@@ -33,7 +29,6 @@ import {
 	lastText,
 	model,
 	onCleanup,
-	parentSession,
 	removeOutputOnCleanup,
 	replies,
 	report,
@@ -738,40 +733,32 @@ test("completion output is bounded with full output saved, and rich usage is bil
 	expect(await readFile(details.fullOutputPath, "utf8")).toBe(huge);
 });
 
-test("the view binds only to root sessions and is released before runtime teardown", async () => {
+test("the view is bound to the root's runtime and released before its teardown", async () => {
 	const calls: string[] = [];
-	const bound = new Map<string, Subagents>();
-	const view = (label: string): SubagentView => ({
-		bind(runtime) {
-			bound.set(label, runtime);
-			calls.push(`${label} bind`);
-		},
-		dispose() {
-			const closed = bound.get(label)?.closed;
-			calls.push(`${label} dispose${closed ? " after teardown" : ""}`);
-		},
-	});
-	const session = await parentSession({
+	let bound: Subagents | undefined;
+	const { session, tree } = await rootSession({
 		streamFn: defaultDispatch,
-		extensions: [
-			(pi) => pi.registerTool(createSubagentIntegration(pi, view("root"))),
-		],
-		onChildLoad: (pi) => void createSubagentIntegration(pi, view("child")),
+		view: {
+			bind(runtime) {
+				bound = runtime;
+				calls.push("bind");
+			},
+			dispose() {
+				calls.push(bound?.closed ? "dispose after teardown" : "dispose");
+			},
+		},
 	});
-	const tree = bound.get("root");
-	if (!tree) throw new Error("Missing root runtime");
-	expect(calls.at(-1)).toBe("root bind");
+	expect(bound).toBe(tree);
+	expect(calls.at(-1)).toBe("bind");
 	await session.prompt("delegate");
 	await expectSingleCompletion(tree, session);
-	expect(calls).toContain("child dispose");
-	expect(calls).not.toContain("child bind");
 	calls.length = 0;
 	await session.extensionRunner.emit({
 		type: "session_shutdown",
 		reason: "quit",
 	});
 	expect(tree.closed).toBe(true);
-	expect(calls).toEqual(["root dispose", "child dispose"]);
+	expect(calls).toEqual(["dispose"]);
 });
 
 test.each(["session_start", "session_shutdown"] as const)(

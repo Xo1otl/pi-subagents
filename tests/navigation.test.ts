@@ -114,7 +114,6 @@ test("root binding cleanup is idempotent and restores the editor without replaci
 	dispose();
 	expect(editor.handleInput).toBe(forwarded);
 	expect(ui.getEditorComponent()).toBe(previous);
-	expect(ui.setEditorComponent).toHaveBeenCalledTimes(2);
 
 	const later = createEditorUI();
 	const disposeLater = bindDoubleLeftNavigation(

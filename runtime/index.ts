@@ -25,7 +25,7 @@ import {
 import { createIndexedTree, ROOT } from "./tree.ts";
 
 export type { SubagentToolExecution } from "./live-tools.ts";
-export type { Notice, SpawnContext, Subagent } from "./node.ts";
+export type { SpawnContext, Subagent } from "./node.ts";
 export type { Leftover } from "./pending-work.ts";
 export { createUsageLedger, type UsageLedger } from "./summary.ts";
 export { ROOT } from "./tree.ts";
@@ -35,7 +35,7 @@ export interface SessionOwner {
 	id: string;
 }
 
-export interface Leftovers {
+interface Leftovers {
 	children: string[];
 	work: Leftover[];
 }
@@ -120,7 +120,7 @@ export function createSubagents({
 	disposeSession,
 	reportOf,
 	rootLedger,
-	maxDepth: configuredDepth = Number.POSITIVE_INFINITY,
+	maxDepth: configuredDepth = Infinity,
 }: SubagentsOptions): Subagents {
 	let maxDepth = validateMaxDepth(configuredDepth);
 	const nodes = createIndexedTree<SubagentNode>();
@@ -307,10 +307,6 @@ export function createSubagents({
 		return firstEntry ?? 0;
 	}
 
-	async function remind(session: AgentSession): Promise<void> {
-		await remindSession(session);
-	}
-
 	async function run(
 		node: SubagentNode,
 		instructions: string,
@@ -357,7 +353,7 @@ export function createSubagents({
 				});
 				if (unreported && !active.reminded && node.session && !closing) {
 					active.reminded = true;
-					pending.track(node.id, remind(node.session));
+					pending.track(node.id, remindSession(node.session));
 					continue;
 				}
 				node.status = summary.status;

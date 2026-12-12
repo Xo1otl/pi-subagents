@@ -5,18 +5,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { errorMessage } from "../runtime/errors.ts";
-import type { Subagents } from "../runtime/index.ts";
-import { sessionOwner } from "./sessions.ts";
+import type { SessionOwner, Subagents } from "../runtime/index.ts";
 
 const MAX_DEPTH_SETTING = "subagents.maxDepth";
 
 export function maxDepthSetting(settings: object): number | undefined {
-	if (!("subagents" in settings)) return undefined;
-	const section = settings.subagents;
-	if (!section || typeof section !== "object" || !("maxDepth" in section))
-		return undefined;
-	const value = section.maxDepth;
-	if (value === undefined || value === null) return undefined;
+	const value = (settings as { subagents?: { maxDepth?: unknown } }).subagents
+		?.maxDepth;
+	if (value == null) return undefined;
 	if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
 		return value;
 	throw new Error(
@@ -72,14 +68,9 @@ export function registerDepthCommand(
 
 export function registerSpawnTool<Params extends TSchema, Details>(
 	pi: ExtensionAPI,
+	owner: SessionOwner,
 	tool: ToolDefinition<Params, Details>,
 ): void {
-	const owner = sessionOwner(pi.events);
-	if (!owner) {
-		pi.registerTool(tool);
-		return;
-	}
-
 	let state: "unregistered" | "allowed" | "restore" | "keep-inactive" =
 		"unregistered";
 	const sync = () => {

@@ -7,6 +7,7 @@ import {
 	type ExtensionContext,
 	type SessionManager,
 	type SessionShutdownEvent,
+	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { errorMessage } from "../runtime/errors.ts";
@@ -66,7 +67,8 @@ export function createSubagentRuntime({
 	return createSubagents({
 		rootLedger,
 		maxDepth,
-		createSession: (request) => createChildSession(request, headlessExtension),
+		createSession: (request) =>
+			createChildSession(request, (pi) => registerSubagents(pi)),
 		remindSession: remindChildSession,
 		disposeSession: disposeChildSession,
 		reportOf,
@@ -74,6 +76,7 @@ export function createSubagentRuntime({
 }
 
 export interface SubagentView {
+	readonly toolRenderers?: ToolRenderers;
 	bind(runtime: Subagents, ctx: ExtensionContext): void;
 	dispose(): void;
 }
@@ -93,11 +96,12 @@ interface SessionBinding {
 	held: Notice[];
 }
 
-export function createSubagentIntegration(
+export function registerSubagents(
 	pi: ExtensionAPI,
-	view?: SubagentView,
-) {
+	createView?: (pi: ExtensionAPI) => SubagentView,
+): void {
 	const owner = sessionOwner(pi.events);
+	const view = owner ? undefined : createView?.(pi);
 	const parentId = owner?.id ?? ROOT;
 	let binding: SessionBinding | undefined;
 	if (owner) {
@@ -343,14 +347,14 @@ export function createSubagentIntegration(
 			pendingCompletions: new Set(),
 			held: [],
 		};
-		if (!owner) view?.bind(runtime, ctx);
+		view?.bind(runtime, ctx);
 	});
 	pi.on("session_shutdown", async (event, ctx) => {
 		flushAccounting(ctx);
 		await teardown(event.reason);
 	});
 
-	return defineTool({
+	const tool = defineTool({
 		name: "subagent",
 		label: "Subagent",
 		description: "Start an async child agent (reports back when done).",
@@ -398,9 +402,6 @@ export function createSubagentIntegration(
 			return subagentReceipt(started.id);
 		},
 	});
-}
-
-function headlessExtension(pi: ExtensionAPI): void {
-	const tool = createSubagentIntegration(pi);
-	registerSpawnTool(pi, tool);
+	if (owner) registerSpawnTool(pi, owner, tool);
+	else pi.registerTool({ ...tool, ...view?.toolRenderers });
 }

@@ -23,12 +23,12 @@ import {
 	answer,
 	checkpoint,
 	childExtension,
+	closeOnCleanup,
 	hierarchyStream,
 	lastCompletion,
 	lastCustomMessage,
 	lastText,
 	model,
-	onCleanup,
 	remoteBash,
 	report,
 	response,
@@ -97,15 +97,7 @@ async function setup({
 			? SessionManager.create(cwd, join(agentDir, "sessions"))
 			: SessionManager.inMemory(cwd),
 	});
-	onCleanup(async () => {
-		try {
-			await parent.extensionRunner.emit({
-				type: "session_shutdown",
-				reason: "quit",
-			});
-		} catch {}
-		parent.dispose();
-	});
+	closeOnCleanup(parent);
 	await parent.bindExtensions({ mode: "rpc" });
 	return { parent, tree, context, cwd, agentDir };
 }

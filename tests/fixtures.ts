@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type {
+	AgentMessage,
+	ThinkingLevel,
+} from "@earendil-works/pi-agent-core";
 import {
 	type AssistantMessage,
 	contentText,
@@ -28,8 +31,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-	createSubagentIntegration,
 	createSubagentRuntime,
+	registerSubagents,
 	type SubagentView,
 } from "../agent/index.ts";
 import { REPORT_TOOL } from "../agent/protocol.ts";
@@ -77,6 +80,18 @@ afterEach(async () => {
 
 export function onCleanup(cleanup: () => unknown): void {
 	cleanups.push(cleanup);
+}
+
+export function closeOnCleanup(session: AgentSession): void {
+	onCleanup(async () => {
+		try {
+			await session.extensionRunner.emit({
+				type: "session_shutdown",
+				reason: "quit",
+			});
+		} catch {}
+		session.dispose();
+	});
 }
 
 export function deferred() {
@@ -360,7 +375,6 @@ const QUIET_SETTINGS = {
 export async function spawnContext(
 	streamFn: Provider["streamSimple"] = hierarchyStream,
 ): Promise<SpawnContext & { agentDir: string }> {
-	await mkdir(root, { recursive: true });
 	const directory = await mkdtemp(join(root, "context-"));
 	const cwd = join(directory, "workspace");
 	const agentDir = join(directory, "agent");
@@ -469,15 +483,7 @@ export async function parentSession({
 		resourceLoader,
 		sessionManager: SessionManager.inMemory(context.cwd),
 	});
-	onCleanup(async () => {
-		try {
-			await session.extensionRunner.emit({
-				type: "session_shutdown",
-				reason: "quit",
-			});
-		} catch {}
-		session.dispose();
-	});
+	closeOnCleanup(session);
 	await session.bindExtensions({ mode: "rpc", shutdownHandler: () => {} });
 	return session;
 }
@@ -486,23 +492,20 @@ export async function rootSession({
 	view,
 	...options
 }: ParentOptions & { view?: Partial<SubagentView> } = {}) {
-	let tool: ReturnType<typeof createSubagentIntegration> | undefined;
 	const bound: Subagents[] = [];
 	onCleanup(() => Promise.all(bound.map((runtime) => runtime.dispose())));
 	const session = await parentSession({
 		...options,
 		extensions: [
 			...(options.extensions ?? []),
-			(pi) => {
-				tool = createSubagentIntegration(pi, {
+			(pi) =>
+				registerSubagents(pi, () => ({
 					bind(runtime, ctx) {
 						bound.push(runtime);
 						view?.bind?.(runtime, ctx);
 					},
 					dispose: () => view?.dispose?.(),
-				});
-				pi.registerTool(tool);
-			},
+				})),
 		],
 	});
 	const runtime = () => {
@@ -516,9 +519,10 @@ export async function rootSession({
 		runtime,
 		execute(
 			toolCallId: string,
-			args: Parameters<NonNullable<typeof tool>["execute"]>[1],
+			args: { instructions: string; model?: string; effort?: ThinkingLevel },
 			signal?: AbortSignal,
 		) {
+			const tool = session.getToolDefinition("subagent");
 			if (!tool) throw new Error("Missing subagent tool");
 			return tool.execute(
 				toolCallId,
